@@ -80,7 +80,7 @@
   }
 
   // ---------- lock screen ----------
-  let pin = '', busy = false, lockTimer = null;
+  let pin = '', busy = false, lockTimer = null, voiceMode = null;
   const dots = () => [...$('dots').children];
   function paintDots() { dots().forEach((d, i) => d.classList.toggle('on', i < pin.length)); }
   function setMsg(text, info = false) { const m = $('lock-msg'); m.textContent = text; m.classList.toggle('info', info); }
@@ -106,7 +106,8 @@
     try {
       const { body } = await api('/api/status');
       if (!body.setUp) { setKeypad(false); setMsg('Reeve is not set up yet. Open the setup page on the Mac mini.'); return; }
-      const canVoice = body.phrase && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
+      voiceMode = body.voice && window.ReeveRecorder && ReeveRecorder.supported() ? 'print' : (body.phrase && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) ? 'text' : null;
+      const canVoice = !!voiceMode;
       $('voice-btn').hidden = !canVoice; $('voice-spacer').hidden = canVoice;
       $('lock-sub').textContent = canVoice ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
       applyLockState(body);
@@ -120,7 +121,9 @@
       $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake');
       pin = ''; paintDots();
       if (body && body.error === 'locked') applyLockState(body);
-      else { setKeypad(true); setMsg(method === 'phrase' ? "That phrase didn't match." : "That PIN didn't match.") ; }
+      else if (body && body.error === 'no_speech') { setKeypad(true); setMsg("I didn't catch that. Try again."); }
+      else if (body && body.error === 'voice_offline') { setKeypad(true); setMsg('Voice check is offline. Use your PIN.'); }
+      else { setKeypad(true); setMsg(method === 'pin' ? "That PIN didn't match." : "That didn't match. Try again or use your PIN."); }
     } catch { setKeypad(true); setMsg("Can't reach Reeve right now."); }
     finally { busy = false; }
   }
@@ -132,7 +135,22 @@
     pin += k; paintDots(); setMsg('');
     if (pin.length === 6) setTimeout(() => submit('pin', [pin]), 120);
   }
+  async function listenPrint() {
+    const btn = $('voice-btn');
+    btn.classList.add('listening'); setMsg('Listening… say your phrase.', true);
+    try {
+      const out = await ReeveRecorder.record();
+      btn.classList.remove('listening');
+      if (!out.heard) { setMsg("I didn't hear anything. Try again."); return; }
+      setMsg('Checking your voice…', true);
+      await submit('voice', [out.audio]);
+    } catch (e) {
+      btn.classList.remove('listening');
+      setMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone.");
+    }
+  }
   function listen() {
+    if (voiceMode === 'print') return listenPrint();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
     const rec = new SR();
