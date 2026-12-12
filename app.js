@@ -1,11 +1,12 @@
 'use strict';
 (() => {
   const API = String(window.REEVE_API || '').replace(/\/$/, '');
-  const TOKEN_KEY = 'reeve.token';
+  const TOKEN_KEY = 'reeve.token', SPEAK_KEY = 'reeve.speak';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const plain = (s) => String(s ?? '').replace(/\*\*|`/g, '');
 
-  // ---------- markdown (small, safe: escapes first) ----------
+  // ---------- markdown (escapes first) ----------
   function inline(s) {
     return esc(s)
       .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -14,7 +15,6 @@
       .replace(/(^|[^*])\*([^*\s][^*]*)\*(?!\*)/g, '$1<em>$2</em>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   }
-  const plain = (s) => String(s ?? '').replace(/\*\*|`/g, '');
   function markdown(src) {
     const lines = String(src || '').replace(/\r/g, '').split('\n');
     let html = '', i = 0;
@@ -31,22 +31,11 @@
         while (i < lines.length && lines[i].trim().startsWith('|')) { t += '<tr>' + cells(lines[i]).map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>'; i++; }
         html += t + '</tbody></table></div>'; continue;
       }
-      if (/^\s*>/.test(line)) {
-        let q = [];
-        while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, '')); i++; }
-        html += `<blockquote>${markdown(q.join('\n'))}</blockquote>`; continue;
-      }
+      if (/^\s*>/.test(line)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) { q.push(lines[i].replace(/^\s*>\s?/, '')); i++; } html += `<blockquote>${markdown(q.join('\n'))}</blockquote>`; continue; }
       if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
-        const items = [];
-        while (i < lines.length && (/^\s*([-*]|\d+\.)\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
-          const l = lines[i];
-          const indent = l.match(/^\s*/)[0].length;
-          const ordered = /^\s*\d+\./.test(l);
-          const text = l.replace(/^\s*([-*]|\d+\.)\s+/, '').trim();
-          items.push({ indent, ordered, text, bullet: /^\s*([-*]|\d+\.)\s+/.test(l) });
-          i++;
-        }
-        html += renderList(items); continue;
+        const ordered = /^\s*\d+\./.test(line); const items = [];
+        while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*([-*]|\d+\.)\s+/, '')); i++; }
+        html += `<${ordered ? 'ol' : 'ul'}>${items.map((t) => `<li>${inline(t)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`; continue;
       }
       const para = [];
       while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\s*([-*]|\d+\.)\s+|\s*>|\s*\|)/.test(lines[i])) { para.push(lines[i].trim()); i++; }
@@ -54,62 +43,52 @@
     }
     return html;
   }
-  function renderList(items) {
-    let out = '', stack = [];
-    for (const it of items) {
-      if (!it.bullet) { out = out.replace(/<\/li>$/, ` ${inline(it.text)}</li>`); continue; }
-      while (stack.length && it.indent < stack[stack.length - 1].indent) { out += `</${stack.pop().tag}></li>`; out = out.replace(/<\/li><\/li>$/, '</li>'); }
-      if (!stack.length || it.indent > stack[stack.length - 1].indent) {
-        if (stack.length) out = out.replace(/<\/li>$/, '');
-        const tag = it.ordered ? 'ol' : 'ul'; stack.push({ indent: it.indent, tag }); out += `<${tag}>`;
-      }
-      out += `<li>${inline(it.text)}</li>`;
-    }
-    while (stack.length) { const s = stack.pop(); out += `</${s.tag}>`; if (stack.length) out += '</li>'; }
-    return out;
-  }
 
   // ---------- api ----------
   const token = () => localStorage.getItem(TOKEN_KEY);
+  const authHeaders = (json) => ({ ...(json ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}) });
   async function api(path, opts = {}) {
-    const headers = { ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}) };
-    const res = await fetch(API + path, { ...opts, headers, cache: 'no-store', credentials: 'omit' });
+    const res = await fetch(API + path, { ...opts, headers: authHeaders(!!opts.body), cache: 'no-store', credentials: 'omit' });
     let body = null; try { body = await res.json(); } catch {}
     if (res.status === 401 && !path.startsWith('/api/unlock')) { localStorage.removeItem(TOKEN_KEY); showLock(); throw new Error('unauthorized'); }
     return { status: res.status, body };
   }
 
+  // ---------- cores ----------
+  let lockCore = null, mainCore = null;
+  const setCore = (s, label) => {
+    if (mainCore) mainCore.setState(s);
+    const map = { idle: 'Standing by', listening: 'Listening', thinking: 'Working', speaking: 'Speaking' };
+    $('core-state').textContent = label || map[s] || s;
+    $('side-state').textContent = label || map[s] || s;
+  };
+
   // ---------- lock screen ----------
   let pin = '', busy = false, lockTimer = null, voiceMode = null;
-  const dots = () => [...$('dots').children];
-  function paintDots() { dots().forEach((d, i) => d.classList.toggle('on', i < pin.length)); }
+  function paintDots() { [...$('dots').children].forEach((d, i) => d.classList.toggle('on', i < pin.length)); }
   function setMsg(text, info = false) { const m = $('lock-msg'); m.textContent = text; m.classList.toggle('info', info); }
   function setKeypad(enabled) { $('keypad').setAttribute('aria-disabled', enabled ? 'false' : 'true'); }
   function fmtWait(ms) { const m = Math.ceil(ms / 60000); return m >= 120 ? `${Math.round(m / 60)} hours` : m > 1 ? `${m} minutes` : 'a minute'; }
   function applyLockState(s) {
     clearInterval(lockTimer);
     if (s.hard) { setKeypad(false); setMsg('Locked after too many wrong tries. Reset it on the Mac mini.'); return; }
-    if (s.lockedUntil && s.lockedUntil > Date.now()) {
+    if (s.locked && s.lockedUntil > Date.now()) {
       setKeypad(false);
-      const tick = () => {
-        const left = s.lockedUntil - Date.now();
-        if (left <= 0) { clearInterval(lockTimer); setKeypad(true); setMsg(''); return; }
-        setMsg(`Too many wrong tries. Try again in ${fmtWait(left)}.`);
-      };
+      const tick = () => { const left = s.lockedUntil - Date.now(); if (left <= 0) { clearInterval(lockTimer); setKeypad(true); setMsg(''); return; } setMsg(`Too many wrong tries. Try again in ${fmtWait(left)}.`); };
       tick(); lockTimer = setInterval(tick, 15000); return;
     }
     setKeypad(true);
   }
   async function showLock() {
-    $('dash').hidden = true; $('reader').hidden = true; $('lock').hidden = false;
+    $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; $('lock').hidden = false;
+    if (!lockCore && window.ReeveCore) lockCore = ReeveCore.mount($('lock-canvas'), { points: 220, platform: false, small: true });
     pin = ''; paintDots(); setMsg('');
     try {
       const { body } = await api('/api/status');
       if (!body.setUp) { setKeypad(false); setMsg('Reeve is not set up yet. Open the setup page on the Mac mini.'); return; }
       voiceMode = body.voice && window.ReeveRecorder && ReeveRecorder.supported() ? 'print' : (body.phrase && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) ? 'text' : null;
-      const canVoice = !!voiceMode;
-      $('voice-btn').hidden = !canVoice; $('voice-spacer').hidden = canVoice;
-      $('lock-sub').textContent = canVoice ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
+      $('voice-btn').hidden = !voiceMode; $('voice-spacer').hidden = !!voiceMode;
+      $('lock-sub').textContent = voiceMode ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
       applyLockState(body);
       if (!body.locked && body.voiceLockedUntil) setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`, true);
     } catch { setKeypad(false); setMsg("Can't reach Reeve right now. The Mac mini may be offline."); }
@@ -118,75 +97,74 @@
     if (busy) return; busy = true; setKeypad(false);
     try {
       const { status, body } = await api('/api/unlock', { method: 'POST', body: JSON.stringify({ method, values }) });
-      if (status === 200 && body.token) { localStorage.setItem(TOKEN_KEY, body.token); setMsg(''); await loadDash(); return; }
+      if (status === 200 && body.token) { localStorage.setItem(TOKEN_KEY, body.token); setMsg(''); await enter(); return; }
       $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake');
       pin = ''; paintDots();
       if (body && body.error === 'voice_locked') { setKeypad(true); setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`); }
       else if (body && body.error === 'locked') applyLockState(body);
       else if (body && body.error === 'no_speech') { setKeypad(true); setMsg("I didn't catch that. Try again."); }
       else if (body && body.error === 'voice_offline') { setKeypad(true); setMsg('Voice check is offline. Use your PIN.'); }
-      else { setKeypad(true); setMsg(method === 'pin' ? "That PIN didn't match." : "That didn't match. Try again or use your PIN."); }
-      if (method === 'voice' && status === 401 && body && body.voiceRemaining === 1) setMsg("That didn't match. One more voice try, then use your PIN.");
+      else { setKeypad(true); setMsg(method === 'pin' ? "That PIN didn't match." : body && body.voiceRemaining === 1 ? "That didn't match. One more voice try, then use your PIN." : "That didn't match. Try again or use your PIN."); }
     } catch { setKeypad(true); setMsg("Can't reach Reeve right now."); }
-    finally { busy = false; }
+    finally { busy = false; if (lockCore) lockCore.setState('idle'); }
   }
   function press(k) {
     if (busy || $('keypad').getAttribute('aria-disabled') === 'true') return;
     if (k === 'del') { pin = pin.slice(0, -1); paintDots(); return; }
-    if (k === 'voice') { listen(); return; }
+    if (k === 'voice') { listenUnlock(); return; }
     if (!/^\d$/.test(k) || pin.length >= 6) return;
     pin += k; paintDots(); setMsg('');
     if (pin.length === 6) setTimeout(() => submit('pin', [pin]), 120);
   }
-  async function listenPrint() {
+  async function listenUnlock() {
+    if (voiceMode === 'text') return listenText();
     const btn = $('voice-btn');
     btn.classList.add('listening'); setMsg('Starting the microphone…', true);
+    if (lockCore) lockCore.setState('listening');
     try {
-      const out = await ReeveRecorder.record({ onReady: () => setMsg('Speak now.', true) });
+      const out = await ReeveRecorder.record({ onReady: () => setMsg('Speak now.', true), onLevel: (r) => lockCore && lockCore.setLevel(r * 8) });
       btn.classList.remove('listening');
-      if (!out.heard) { setMsg("I didn't hear anything. Try again."); return; }
-      setMsg('Checking your voice…', true);
+      if (!out.heard) { setMsg("I didn't hear anything. Try again."); if (lockCore) lockCore.setState('idle'); return; }
+      setMsg('Checking your voice…', true); if (lockCore) lockCore.setState('thinking');
       await submit('voice', [out.audio]);
-    } catch (e) {
-      btn.classList.remove('listening');
-      setMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone.");
-    }
+    } catch (e) { btn.classList.remove('listening'); if (lockCore) lockCore.setState('idle'); setMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone."); }
   }
-  function listen() {
-    if (voiceMode === 'print') return listenPrint();
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return;
-    const rec = new SR();
-    rec.lang = 'en-US'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
-    const btn = $('voice-btn');
-    btn.classList.add('listening'); setMsg('Listening…', true);
-    rec.onresult = (e) => {
-      const alts = [...e.results[0]].map((a) => a.transcript).filter(Boolean);
-      btn.classList.remove('listening'); setMsg('Checking…', true);
-      submit('phrase', alts);
-    };
-    rec.onerror = (e) => { btn.classList.remove('listening'); setMsg(e.error === 'not-allowed' ? 'Microphone access was blocked.' : "I didn't catch that. Try again."); };
+  function listenText() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
+    const rec = new SR(); rec.lang = 'en-US'; rec.maxAlternatives = 5;
+    const btn = $('voice-btn'); btn.classList.add('listening'); setMsg('Listening…', true);
+    rec.onresult = (e) => { btn.classList.remove('listening'); setMsg('Checking…', true); submit('phrase', [...e.results[0]].map((a) => a.transcript)); };
+    rec.onerror = () => { btn.classList.remove('listening'); setMsg("I didn't catch that. Try again."); };
     rec.onend = () => btn.classList.remove('listening');
-    try { rec.start(); } catch { btn.classList.remove('listening'); }
+    try { rec.start(); } catch {}
   }
   $('keypad').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (b) press(b.dataset.k); });
   document.addEventListener('keydown', (e) => {
-    if ($('lock').hidden) { if (e.key === 'Escape') { closeReader(); if (!tBusy) $('trainer').hidden = true; } return; }
-    if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del');
+    if (!$('lock').hidden) { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); return; }
+    if (e.key === 'Escape') { $('reader').hidden = true; if (!tBusy) $('trainer').hidden = true; }
   });
 
-  // ---------- dashboard ----------
+  // ---------- dashboard data ----------
   const AREAS = { career: 'Career', academic: 'Academic', health: 'Health', home: 'Home', vehicle: 'Vehicle', chief: 'Chief of Staff' };
+  const ICONS = {
+    career: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>',
+    academic: '<path d="M3 9l9-4 9 4-9 4zM7 11v5c3 2 7 2 10 0v-5"/>',
+    health: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
+    home: '<path d="M4 11l8-6 8 6v9H4zM10 20v-5h4v5"/>',
+    vehicle: '<path d="M3 15l2-5h10l4 3h2v4H3zM7 17a1.5 1.5 0 1 0 0 .1M17 17a1.5 1.5 0 1 0 0 .1"/>',
+    chief: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/>',
+    other: '<circle cx="12" cy="12" r="7"/>',
+  };
   const areaKey = (d) => { const s = plain(d).toLowerCase(); return s.startsWith('chief') ? 'chief' : (Object.keys(AREAS).find((k) => s.startsWith(k)) || 'other'); };
-  const areaVar = (k) => `--a: var(--a-${k})`;
+  const av = (k) => k;
   const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   function dueInfo(due) {
     const d = plain(due).trim();
-    if (/^asap$/i.test(d)) return { label: 'ASAP', hot: true, rank: 0 };
+    if (/^asap$/i.test(d)) return { label: 'ASAP', hot: true, rank: 0, days: 0 };
     if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
       const days = Math.round((new Date(d + 'T12:00') - new Date(todayISO() + 'T12:00')) / 864e5);
       const label = days < 0 ? `${-days}d overdue` : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-      return { label, hot: days <= 7, rank: days <= 0 ? 0 : days };
+      return { label, hot: days <= 1, soon: days <= 7, rank: days <= 0 ? 0.5 : days, days, date: d };
     }
     if (!d || d === '—' || /^tbd$/i.test(d)) return { label: '', hot: false, rank: 9999 };
     return { label: d, hot: false, rank: 5000 };
@@ -194,116 +172,282 @@
   const isOpen = (r) => !/^(closed|done)$/i.test(plain(r.status));
   const needsWes = (r) => /^wes\b/i.test(plain(r.owner)) && /^open$/i.test(plain(r.status));
   const isParked = (r) => /^(backlog|deferred)$/i.test(plain(r.status));
-  let data = null, filter = 'all';
+  let data = null, filter = 'all', query = '';
 
   function itemHTML(r, showArea = true) {
     const k = areaKey(r.domain), d = dueInfo(r.due);
-    return `<li class="item"><span class="t">${inline(r.item)}</span>${d.label ? `<span class="due ${d.hot ? 'hot' : ''}">${esc(d.label)}</span>` : '<span></span>'}
+    return `<li class="item" data-a="${av(k)}"><span class="t">${inline(r.item)}</span>${d.label ? `<span class="due ${d.hot ? 'hot' : ''}">${esc(d.label)}</span>` : '<span></span>'}
       ${r.next_action ? `<span class="next">${inline(r.next_action)}</span>` : ''}
-      <span class="meta">${showArea ? `<span class="tag" style="${areaVar(k)}">${esc(AREAS[k] || plain(r.domain))}</span>` : ''}<span class="status">${esc(plain(r.status))}</span><span class="due">${esc(plain(r.owner).replace(/\bCoS\b/g, 'Reeve'))}</span></span></li>`;
+      <span class="meta">${showArea ? `<span class="tag" data-t="${k}">${esc(AREAS[k] || 'Other')}</span>` : ''}<span class="status">${esc(plain(r.status))}</span><span class="due">${esc(plain(r.owner).replace(/\bCoS\b/g, 'Reeve'))}</span></span></li>`;
   }
-  function render() {
-    const now = new Date();
-    const hour = now.getHours();
-    const part = hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-    $('today').textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-    $('greeting').textContent = `${part}, Wes.`;
+  const matches = (r) => !query || (plain(r.item) + ' ' + plain(r.next_action) + ' ' + plain(r.domain)).toLowerCase().includes(query);
 
+  function render() {
     const open = data.loops.filter(isOpen);
     const needs = open.filter(needsWes).sort((a, b) => dueInfo(a.due).rank - dueInfo(b.due).rank);
-    const urgent = open.filter((r) => dueInfo(r.due).hot);
     const reeve = open.filter((r) => !/^wes\b/i.test(plain(r.owner)) && !isParked(r));
-    const parked = open.filter(isParked);
-    const u = urgent.length;
-    $('summary').textContent = needs.length
-      ? `${needs.length} ${needs.length === 1 ? 'thing needs' : 'things need'} you${u ? `, ${u} ${u === 1 ? 'is' : 'are'} time-sensitive` : ''}. Reeve is handling ${reeve.length}.`
-      : `Nothing needs you right now. Reeve is handling ${reeve.length}.`;
 
-    $('tiles').innerHTML = [
-      ['Needs you', needs.length, ''], ['Time-sensitive', u, u ? 'urgent' : ''], ['Reeve is handling', reeve.length, ''], ['Parked', parked.length, ''],
-    ].map(([l, n, c]) => `<div class="tile ${c}"><div class="n">${n}</div><div class="l">${l}</div></div>`).join('');
+    // domains
+    const order = ['career', 'academic', 'health', 'home', 'vehicle', 'chief'];
+    $('domains').innerHTML = order.map((k) => {
+      const rows = open.filter((r) => areaKey(r.domain) === k);
+      const hot = rows.some((r) => dueInfo(r.due).hot);
+      const mine = rows.filter(needsWes).length;
+      const status = !rows.length ? 'Clear' : hot ? 'Attention' : mine ? `${mine} need${mine === 1 ? 's' : ''} you` : 'On track';
+      return `<li data-area="${k}" data-a="${av(k)}"><span class="d-ico"><svg viewBox="0 0 24 24">${ICONS[k]}</svg></span><span class="d-txt"><b>${AREAS[k]}</b><small>${status}</small></span><span class="d-n">${rows.length}</span></li>`;
+    }).join('');
 
+    // feed: urgent first, then needs-you, then reeve
+    const feed = [
+      ...open.filter((r) => dueInfo(r.due).hot).map((r) => ({ r, tag: 'asap', label: dueInfo(r.due).label })),
+      ...needs.filter((r) => !dueInfo(r.due).hot).map((r) => ({ r, tag: 'you', label: 'Needs you' })),
+      ...reeve.map((r) => ({ r, tag: 'reeve', label: 'Reeve' })),
+    ].filter((x) => matches(x.r)).slice(0, 7);
+    $('feed').innerHTML = feed.map(({ r, tag, label }) => { const k = areaKey(r.domain); return `<li data-a="${av(k)}"><span class="f-ico"><svg viewBox="0 0 24 24">${ICONS[k]}</svg></span><span class="f-txt"><b>${inline(r.item)}</b><small>${esc(AREAS[k] || 'Other')}</small></span><span class="tag ${tag}">${esc(label)}</span></li>`; }).join('') || '<li class="empty">All clear.</li>';
+
+    // briefing
     $('briefing').innerHTML = data.briefing ? markdown(data.briefing.replace(/^#\s+.*\n/, '')) : '<p class="empty">No briefing yet.</p>';
-    const TOP = 5;
-    $('needs').innerHTML = needs.length
-      ? needs.slice(0, TOP).map((r) => itemHTML(r)).join('') + (needs.length > TOP ? `<li class="more">+${needs.length - TOP} more in Open loops</li>` : '')
-      : '<li class="empty">All clear.</li>';
 
-    const present = [...new Set(open.map((r) => areaKey(r.domain)))];
-    const order = ['career', 'academic', 'health', 'home', 'vehicle', 'chief', 'other'].filter((k) => present.includes(k));
-    if (filter !== 'all' && !order.includes(filter)) filter = 'all';
-    $('chips').innerHTML = [['all', 'All', open.length], ...order.map((k) => [k, AREAS[k] || 'Other', open.filter((r) => areaKey(r.domain) === k).length])]
+    // timeline: dated + ASAP items
+    const tl = open.map((r) => ({ r, d: dueInfo(r.due) })).filter((x) => x.d.rank < 5000).sort((a, b) => a.d.rank - b.d.rank).slice(0, 7);
+    $('timeline').innerHTML = tl.map(({ r, d }) => { const k = areaKey(r.domain); return `<li data-a="${av(k)}"><span class="tl-when">${esc(d.date ? new Date(d.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'ASAP')}</span><span class="tl-dot"></span><span class="tl-what">${inline(r.item)}</span><span class="tl-st ${d.hot ? 'hot' : ''}">${esc(d.label)}</span></li>`; }).join('') || '<li class="empty">Nothing dated yet.</li>';
+    $('timeline-note').textContent = `${tl.length} dated`;
+
+    // loops
+    const present = order.concat('other').filter((k) => open.some((r) => areaKey(r.domain) === k));
+    if (filter !== 'all' && !present.includes(filter)) filter = 'all';
+    $('chips').innerHTML = [['all', 'All', open.length], ...present.map((k) => [k, AREAS[k] || 'Other', open.filter((r) => areaKey(r.domain) === k).length])]
       .map(([k, l, n]) => `<button class="chip" role="tab" data-f="${k}" aria-selected="${filter === k}">${esc(l)} · ${n}</button>`).join('');
-    $('loops').innerHTML = order.filter((k) => filter === 'all' || filter === k).map((k) => {
-      const rows = open.filter((r) => areaKey(r.domain) === k).sort((a, b) => dueInfo(a.due).rank - dueInfo(b.due).rank);
-      return `<div class="loop-group"><h4 style="${areaVar(k)}"><span class="sw"></span>${esc(AREAS[k] || 'Other')}</h4><ul class="items">${rows.map((r) => itemHTML(r, false)).join('')}</ul></div>`;
-    }).join('') || '<p class="empty">No open loops.</p>';
+    $('loops').innerHTML = present.filter((k) => filter === 'all' || filter === k).map((k) => {
+      const rows = open.filter((r) => areaKey(r.domain) === k && matches(r)).sort((a, b) => dueInfo(a.due).rank - dueInfo(b.due).rank);
+      return rows.length ? `<div class="loop-group" data-a="${av(k)}"><h4>${esc(AREAS[k] || 'Other')}</h4><ul class="items">${rows.map((r) => itemHTML(r, false)).join('')}</ul></div>` : '';
+    }).join('') || '<p class="empty">No open loops match.</p>';
 
-    $('docs').innerHTML = data.docs.map((d) => `<li><button data-doc="${esc(d.path)}"><span class="dt">${esc(plain(d.title))}</span><span class="dd">${esc(new Date(d.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span></button></li>`).join('');
-    $('decisions').innerHTML = data.decisions.slice().reverse().map((d) => `<li><span class="when">${esc(d.date)}</span>${inline(d.decision)}</li>`).join('') || '<li class="empty">None yet.</li>';
-    $('closed').innerHTML = data.closed.slice().reverse().slice(0, 8).map((c) => { const m = /^([0-9-]+)\s*·\s*(.*)$/.exec(c); return m ? `<li><span class="when">${esc(m[1])}</span>${inline(m[2])}</li>` : `<li>${inline(c)}</li>`; }).join('') || '<li class="empty">None yet.</li>';
-    $('foot').textContent = `Live from the Mac mini · updated ${new Date(data.generatedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    // records, decisions, closed
+    const docs = data.docs.filter((d) => !query || plain(d.title).toLowerCase().includes(query));
+    $('docs').innerHTML = docs.map((d) => `<li><button data-doc="${esc(d.path)}"><span class="dt">${esc(plain(d.title))}</span><span class="dd">${esc(new Date(d.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</span></button></li>`).join('') || '<li class="empty">No records match.</li>';
+    $('decisions').innerHTML = data.decisions.slice().reverse().slice(0, 8).map((d) => `<li><span class="when">${esc(d.date)}</span>${inline(d.decision)}</li>`).join('') || '<li class="empty">None yet.</li>';
+    $('closed').innerHTML = data.closed.slice().reverse().slice(0, 6).map((c) => { const m = /^([0-9-]+)\s*·\s*(.*)$/.exec(c); return m ? `<li><span class="when">${esc(m[1])}</span>${inline(m[2])}</li>` : `<li>${inline(c)}</li>`; }).join('') || '<li class="empty">None yet.</li>';
+
+    // memory stats + nav badges
+    $('mem-stats').innerHTML = [['Records', data.docs.length], ['Decisions', data.decisions.length], ['Open', open.length]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+    $('nav-loops').textContent = open.length || ''; $('nav-records').textContent = data.docs.length || '';
+    $('foot').textContent = `Live from the Mac mini · data updated ${new Date(data.generatedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    drawConstellation();
   }
-  async function loadDash() {
-    const { status, body } = await api('/api/data');
-    if (status !== 200) throw new Error('load failed');
-    data = body; render();
-    $('lock').hidden = true; $('dash').hidden = false;
+
+  // ---------- memory constellation ----------
+  function drawConstellation() {
+    const c = $('constellation'); if (!c || !data) return;
+    const r = c.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+    c.width = r.width * dpr; c.height = r.height * dpr;
+    const x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, r.width, r.height);
+    const n = Math.min(40, data.docs.length + data.decisions.length + data.loops.length);
+    let seed = 7; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    const pts = Array.from({ length: n }, () => [10 + rnd() * (r.width - 20), 10 + rnd() * (r.height - 20)]);
+    x.strokeStyle = 'rgba(53,211,255,.25)'; x.lineWidth = 1;
+    pts.forEach((p, i) => { const q = pts[(i * 7 + 3) % n]; if (q && Math.hypot(p[0] - q[0], p[1] - q[1]) < r.width / 2.5) { x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(q[0], q[1]); x.stroke(); } });
+    pts.forEach((p, i) => { x.fillStyle = i % 6 === 0 ? 'rgba(255,255,255,.95)' : 'rgba(127,227,255,.8)'; x.shadowColor = '#35d3ff'; x.shadowBlur = 8; x.beginPath(); x.arc(p[0], p[1], i % 6 === 0 ? 2.2 : 1.4, 0, Math.PI * 2); x.fill(); });
+    x.shadowBlur = 0;
   }
-  $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; render(); } });
-  $('docs').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-doc]'); if (!b) return;
-    const { status, body } = await api('/api/doc?path=' + encodeURIComponent(b.dataset.doc));
-    if (status !== 200) return;
-    $('reader-title').textContent = body.path; $('reader-body').innerHTML = markdown(body.markdown);
-    $('reader').hidden = false; $('reader-body').scrollTop = 0; $('reader-close').focus();
+
+  // ---------- system + weather ----------
+  function ring(label, v) {
+    const C = 2 * Math.PI * 34, pct = v == null ? 0 : v;
+    return `<div class="ring"><svg viewBox="0 0 84 84"><circle class="bgc" cx="42" cy="42" r="34"/><circle class="fg" cx="42" cy="42" r="34" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg><span><span>${v == null ? '—' : v + '%'}<small>${label}</small></span></span></div>`;
+  }
+  async function loadSystem() {
+    try {
+      const { status, body } = await api('/api/system'); if (status !== 200) return;
+      $('rings').innerHTML = ring('CPU', body.cpu) + ring('RAM', body.ram) + ring('DISK', body.disk);
+      const s = body.services;
+      const svc = [['Reeve core', s.core], ['Voice engine', s.voice], ['Claude Code', s.chat], ['Remote link', s.remote]];
+      $('services').innerHTML = svc.map(([n, ok]) => `<li class="${ok ? 'ok' : 'bad'}">${n}</li>`).join('');
+      const allOk = svc.every(([, ok]) => ok);
+      $('status-pill').classList.toggle('warn', !allOk); $('status-word').textContent = allOk ? 'Optimal' : 'Degraded';
+      chatAvailable = s.chat;
+    } catch {}
+  }
+  async function loadWeather() {
+    try { const { status, body } = await api('/api/weather'); if (status === 200 && body) { $('w-place').textContent = body.place; $('w-temp').textContent = body.temp == null ? body.label : `${body.temp}°F ${body.label}`; } } catch {}
+  }
+
+  // ---------- clock + waveform ----------
+  function tickClock() {
+    const d = new Date();
+    $('clock-time').textContent = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    $('clock-date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  }
+  const wave = $('side-wave'); wave.innerHTML = '<i></i>'.repeat(26);
+  let waveLevel = 0;
+  setInterval(() => { [...wave.children].forEach((b, i) => { const base = convState === 'idle' ? 3 : 6; b.style.height = Math.max(3, base + Math.abs(Math.sin(Date.now() / 300 + i)) * (4 + waveLevel * 40)) + 'px'; }); }, 120);
+
+  // ---------- conversation ----------
+  let convState = 'idle', chatAvailable = true, speakOn = localStorage.getItem(SPEAK_KEY) !== 'off';
+  const convo = $('convo');
+  function addMsg(role, html, cls = '') {
+    const el = document.createElement('div');
+    el.className = `msg ${role} ${cls}`;
+    el.innerHTML = `<span class="who">${role === 'user' ? 'Wes' : 'Reeve'}</span>${html}`;
+    convo.appendChild(el); convo.scrollTop = convo.scrollHeight;
+    return el;
+  }
+  async function loadHistory() {
+    try {
+      const { status, body } = await api('/api/chat/history'); if (status !== 200) return;
+      convo.innerHTML = '';
+      body.messages.slice(-6).forEach((m) => addMsg(m.role === 'user' ? 'user' : 'reeve', markdown(m.text)));
+      chatAvailable = body.available;
+    } catch {}
+  }
+  function pickVoice() {
+    const vs = speechSynthesis.getVoices();
+    return vs.find((v) => /Daniel/.test(v.name) && /en-GB/.test(v.lang)) || vs.find((v) => /en-GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
+  }
+  function speak(text) {
+    if (!speakOn || !('speechSynthesis' in window)) { setCore('idle'); convState = 'idle'; return; }
+    const clean = text.replace(/[*_`#>|]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n+/g, '. ').slice(0, 1200);
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
+    u.rate = 1.03; u.pitch = 0.95;
+    u.onstart = () => { convState = 'speaking'; setCore('speaking'); waveLevel = 0.5; };
+    u.onend = u.onerror = () => { convState = 'idle'; setCore('idle'); waveLevel = 0; };
+    speechSynthesis.speak(u);
+  }
+  function primeSpeech() { try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); } } catch {} }
+
+  async function send(message) {
+    message = message.trim(); if (!message || convState === 'thinking') return;
+    primeSpeech();
+    addMsg('user', markdown(message));
+    $('talk-input').value = '';
+    if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
+    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2;
+    const el = addMsg('reeve', '<span class="tool">Working…</span>');
+    let text = [], toolLine = el.querySelector('.tool');
+    try {
+      const res = await fetch(API + '/api/chat', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ message }), cache: 'no-store', credentials: 'omit' });
+      if (res.status === 401) { localStorage.removeItem(TOKEN_KEY); showLock(); return; }
+      if (!res.ok || !res.body) { let b = {}; try { b = await res.json(); } catch {} throw new Error(b.message || 'Reeve is unavailable right now.'); }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, idx); buf = buf.slice(idx + 2);
+          const ev = (/^event: (.*)$/m.exec(block) || [])[1], raw = (/^data: (.*)$/m.exec(block) || [])[1];
+          let d = {}; try { d = JSON.parse(raw || '{}'); } catch {}
+          if (ev === 'tool') { toolLine.textContent = d.label + '…'; setCore('thinking', d.label.split(' ')[0]); }
+          if (ev === 'text') { text.push(d.text); el.innerHTML = `<span class="who">Reeve</span>${markdown(text.join('\n\n'))}`; el.appendChild(toolLine); convo.scrollTop = convo.scrollHeight; }
+          if (ev === 'error') throw new Error(d.message);
+        }
+      }
+      toolLine.remove();
+      if (!text.length) throw new Error('I came back empty. Try again.');
+      speak(text[text.length - 1]);
+      loadDash(true).catch(() => {});
+    } catch (e) {
+      el.classList.add('err'); el.innerHTML = `<span class="who">Reeve</span><p>${esc(e.message || 'Something went wrong.')}</p>`;
+      convState = 'idle'; setCore('idle');
+    }
+    if (!speakOn) { convState = 'idle'; setCore('idle'); }
+  }
+  $('talk').addEventListener('submit', (e) => { e.preventDefault(); send($('talk-input').value); });
+  $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
+  $('speak-toggle').addEventListener('click', () => {
+    speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off');
+    $('speak-toggle').textContent = `Voice replies: ${speakOn ? 'On' : 'Off'}`; $('speak-toggle').setAttribute('aria-pressed', speakOn);
+    if (!speakOn && 'speechSynthesis' in window) speechSynthesis.cancel();
   });
-  function closeReader() { $('reader').hidden = true; }
-  $('reader-close').addEventListener('click', closeReader);
-  $('reader').addEventListener('click', (e) => { if (e.target === $('reader')) closeReader(); });
-  $('lock-btn').addEventListener('click', async () => { try { await api('/api/lock', { method: 'POST', body: '{}' }); } catch {} localStorage.removeItem(TOKEN_KEY); showLock(); });
-  $('refresh-btn').addEventListener('click', () => loadDash().catch(() => {}));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) loadDash().catch(() => {}); });
+  $('speak-toggle').textContent = `Voice replies: ${speakOn ? 'On' : 'Off'}`;
 
-  // ---------- voice trainer (signed-in only) ----------
+  async function talkByVoice() {
+    if (convState === 'thinking' || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
+    primeSpeech(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const btns = [$('talk-mic'), $('side-mic')]; btns.forEach((b) => b.classList.add('live-on'));
+    convState = 'listening'; setCore('listening', 'Starting mic');
+    try {
+      const out = await ReeveRecorder.record({ maxMs: 20000, silenceMs: 1600, onReady: () => setCore('listening', 'Listening'), onLevel: (r) => { waveLevel = Math.min(1, r * 10); if (mainCore) mainCore.setLevel(r * 8); } });
+      btns.forEach((b) => b.classList.remove('live-on')); waveLevel = 0;
+      if (!out.heard) { convState = 'idle'; setCore('idle', "Didn't hear anything"); return; }
+      setCore('thinking', 'Transcribing');
+      const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio: out.audio }) });
+      convState = 'idle';
+      if (status !== 200 || !body.text) { setCore('idle', "Didn't catch that"); return; }
+      send(body.text);
+    } catch (e) { btns.forEach((b) => b.classList.remove('live-on')); convState = 'idle'; setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked' : 'Mic unavailable'); }
+  }
+  $('talk-mic').addEventListener('click', talkByVoice);
+  $('side-mic').addEventListener('click', talkByVoice);
+
+  // ---------- nav, search, reader ----------
+  $('nav').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-nav]'); if (!b) return;
+    const t = b.dataset.nav;
+    if (t === 'voice') return openTrainer();
+    if (t === 'new-convo') { await api('/api/chat/new', { method: 'POST', body: '{}' }).catch(() => {}); convo.innerHTML = ''; setCore('idle', 'New conversation'); return; }
+    document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('on', x === b));
+    const el = t === 'top' ? document.scrollingElement : $(t); (t === 'top' ? window.scrollTo({ top: 0, behavior: 'smooth' }) : el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  });
+  $('domains').addEventListener('click', (e) => { const li = e.target.closest('[data-area]'); if (!li) return; filter = li.dataset.area; render(); $('loops-panel').scrollIntoView({ behavior: 'smooth' }); });
+  $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { filter = b.dataset.f; render(); } });
+  $('search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); if (data) render(); });
+  async function openDoc(p) {
+    const { status, body } = await api('/api/doc?path=' + encodeURIComponent(p)); if (status !== 200) return;
+    $('reader-title').textContent = body.path; $('reader-body').innerHTML = markdown(body.markdown); $('reader').hidden = false; $('reader-body').scrollTop = 0;
+  }
+  $('docs').addEventListener('click', (e) => { const b = e.target.closest('[data-doc]'); if (b) openDoc(b.dataset.doc); });
+  $('briefing-open').addEventListener('click', () => openDoc('ops/briefing.md'));
+  $('reader-close').addEventListener('click', () => ($('reader').hidden = true));
+  $('reader').addEventListener('click', (e) => { if (e.target === $('reader')) $('reader').hidden = true; });
+  const doLock = async () => { try { await api('/api/lock', { method: 'POST', body: '{}' }); } catch {} localStorage.removeItem(TOKEN_KEY); showLock(); };
+  $('lock-btn').addEventListener('click', doLock); $('lock-btn-sm').addEventListener('click', doLock);
+  $('refresh-btn').addEventListener('click', () => { loadDash().catch(() => {}); loadSystem(); });
+
+  // ---------- voice trainer ----------
   let tBusy = false;
   const tMsg = (t, cls = '') => { const m = $('t-msg'); m.textContent = t; m.className = 't-msg ' + cls; };
-  const devName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Macintosh/.test(navigator.userAgent) ? 'Mac' : 'this device';
-  $('voice-train-btn').addEventListener('click', () => {
-    $('t-device').textContent = `your ${devName()}'s`;
-    tMsg(window.ReeveRecorder && ReeveRecorder.supported() ? '' : "This browser can't record audio.", 'bad');
-    $('trainer').hidden = false;
-    ReeveMicPicker($('t-mic'));
-  });
+  const devName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Macintosh/.test(navigator.userAgent) ? 'Mac' : 'device';
+  function openTrainer() { $('t-device').textContent = `your ${devName()}'s`; tMsg(window.ReeveRecorder && ReeveRecorder.supported() ? '' : "This browser can't record audio.", 'bad'); $('trainer').hidden = false; if (window.ReeveMicPicker) ReeveMicPicker($('t-mic')); }
   $('trainer-close').addEventListener('click', () => { if (!tBusy) $('trainer').hidden = true; });
-  async function tCapture() {
-    tMsg('Starting the microphone…');
-    let mic = 'microphone';
-    const out = await ReeveRecorder.record({ onDevice: (n) => { mic = n; }, onReady: () => tMsg(`Speak now (${mic}).`), onLevel: (rms) => { $('t-level').style.width = Math.min(100, rms * 600) + '%'; } });
-    $('t-level').style.width = '0%';
-    ReeveMicPicker($('t-mic'));
-    if (!out.heard) { tMsg("I didn't hear anything. Try again.", 'bad'); return null; }
-    tMsg('Checking…');
-    return out.audio;
-  }
   async function tRun(path, onOk) {
     if (tBusy) return; tBusy = true; $('t-rec').disabled = $('t-test').disabled = true;
     try {
-      const audio = await tCapture(); if (!audio) return;
-      const { status, body } = await api(path, { method: 'POST', body: JSON.stringify({ audio }) });
+      tMsg('Starting the microphone…'); let mic = 'microphone';
+      const out = await ReeveRecorder.record({ onDevice: (n) => { mic = n; }, onReady: () => tMsg(`Speak now (${mic}).`), onLevel: (r) => { $('t-level').style.width = Math.min(100, r * 600) + '%'; } });
+      $('t-level').style.width = '0%'; if (window.ReeveMicPicker) ReeveMicPicker($('t-mic'));
+      if (!out.heard) { tMsg("I didn't hear anything. Try again.", 'bad'); return; }
+      tMsg('Checking…');
+      const { status, body } = await api(path, { method: 'POST', body: JSON.stringify({ audio: out.audio }) });
       if (status !== 200) { tMsg((body && body.message) || 'That did not work. Try again.', 'bad'); return; }
       onOk(body);
     } catch (e) { if (e && e.message !== 'unauthorized') tMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone.", 'bad'); }
     finally { tBusy = false; $('t-rec').disabled = $('t-test').disabled = false; }
   }
-  $('t-rec').addEventListener('click', () => tRun('/api/voice/sample', (b) => {
-    tMsg(`Saved. ${b.deviceSamples} ${b.deviceSamples === 1 ? 'sample' : 'samples'} from your ${b.device}${b.deviceSamples < 3 ? '. A couple more helps.' : '. That should do it; try "Test my voice."'}`, 'good');
-  }));
-  $('t-test').addEventListener('click', () => tRun('/api/voice/test', (b) => {
-    const why = !b.words ? `the words didn't match (heard "${b.heard}")` : `voice similarity ${b.score}, needs ${b.threshold}`;
-    tMsg(b.pass ? `Pass: ${why}.` : `No match: ${why}.`, b.pass ? 'good' : 'bad');
-  }));
+  $('t-rec').addEventListener('click', () => tRun('/api/voice/sample', (b) => tMsg(`Saved. ${b.deviceSamples} ${b.deviceSamples === 1 ? 'sample' : 'samples'} from your ${b.device}${b.deviceSamples < 3 ? '. A couple more helps.' : '. Try "Test my voice."'}`, 'good')));
+  $('t-test').addEventListener('click', () => tRun('/api/voice/test', (b) => { const why = !b.words ? `the words didn't match ("${b.heard}")` : `voice similarity ${b.score}, needs ${b.threshold}`; tMsg(`${b.pass ? 'Pass' : 'No match'}: ${why}.`, b.pass ? 'good' : 'bad'); }));
 
   // ---------- boot ----------
-  if (token()) loadDash().catch(() => showLock()); else showLock();
+  let timers = [];
+  async function loadDash(quiet) {
+    const { status, body } = await api('/api/data');
+    if (status !== 200) throw new Error('load failed');
+    data = body; render();
+  }
+  async function enter() {
+    await loadDash();
+    $('lock').hidden = true; $('dash').hidden = false;
+    if (!mainCore && window.ReeveCore) mainCore = ReeveCore.mount($('core-canvas'), { points: 420 });
+    setCore('idle');
+    requestAnimationFrame(drawConstellation);
+    tickClock(); loadSystem(); loadWeather(); loadHistory();
+    timers.forEach(clearInterval);
+    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) { loadDash(true).catch(() => {}); loadSystem(); } });
+  window.addEventListener('resize', () => { if (data) drawConstellation(); });
+  tickClock();
+  if (token()) enter().catch(() => showLock()); else showLock();
 })();
