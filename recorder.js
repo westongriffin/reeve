@@ -1,6 +1,10 @@
 'use strict';
 // Records one spoken phrase and returns it as a base64 16 kHz mono WAV.
-// Stops on its own after a pause in speech (or at maxMs). Works in Safari (iOS) and Chrome.
+//  - onReady fires once audio is actually flowing (show "Speak now" then, not before).
+//  - The first 300 ms are ignored for detection so the tap/click on the button can't count as speech.
+//  - Speech must be sustained (~150 ms) before it counts, and we only stop after a 1.5 s pause
+//    and at least 1 s of speech, so a short pause mid-phrase doesn't cut it off.
+//  - Noise suppression and echo cancellation are off so the voice sounds natural to the voiceprint.
 window.ReeveRecorder = (() => {
   const TARGET = 16000;
   const supported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
@@ -29,16 +33,16 @@ window.ReeveRecorder = (() => {
     return btoa(bin);
   }
 
-  async function record({ maxMs = 8000, silenceMs = 1100, onLevel } = {}) {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  async function record({ maxMs = 9000, silenceMs = 1500, minSpeechMs = 1000, onLevel, onReady } = {}) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
     try { await ctx.resume(); } catch {}
     const src = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
     const chunks = [];
-    const start = performance.now();
-    let heard = false, lastLoud = start, floor = null, done = false;
+    let t0 = null, speechStart = null, lastLoud = 0, loudRun = 0, heard = false, done = false;
+    const floorSamples = [];
     return new Promise((resolve) => {
       const finish = () => {
         if (done) return; done = true;
@@ -52,16 +56,25 @@ window.ReeveRecorder = (() => {
       };
       proc.onaudioprocess = (e) => {
         if (done) return;
+        const now = performance.now();
+        if (t0 === null) { t0 = now; if (onReady) onReady(); }
         const d = new Float32Array(e.inputBuffer.getChannelData(0));
         chunks.push(d);
         let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
         const rms = Math.sqrt(sum / d.length);
-        const now = performance.now();
-        if (floor === null || (!heard && now - start < 400)) floor = floor === null ? rms : Math.min(floor, rms);
-        const loud = rms > Math.max(0.015, (floor || 0) * 3.5);
+        const frameMs = (d.length / ctx.sampleRate) * 1000;
+        const age = now - t0;
+        if (age < 300) { if (onLevel) onLevel(rms, false); return; } // ignore the button tap
+        if (!heard && floorSamples.length < 8) floorSamples.push(rms);
+        const floor = Math.min(0.02, floorSamples.length ? floorSamples.slice().sort((a, b) => a - b)[Math.floor(floorSamples.length / 2)] : 0.005);
+        const loud = rms > Math.max(0.012, floor * 3);
         if (onLevel) onLevel(rms, loud);
-        if (loud) { heard = true; lastLoud = now; }
-        if ((heard && now - lastLoud > silenceMs) || now - start > maxMs) finish();
+        if (loud) {
+          loudRun += frameMs; lastLoud = now;
+          if (!heard && loudRun >= 150) { heard = true; speechStart = now - loudRun; }
+        } else if (!heard) { loudRun = 0; }
+        if (heard && now - lastLoud > silenceMs && now - speechStart > minSpeechMs) finish();
+        else if (age > maxMs) finish();
       };
       src.connect(proc); proc.connect(ctx.destination);
     });

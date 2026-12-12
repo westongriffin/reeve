@@ -48,6 +48,7 @@
       <div class="brand"><span class="mark sm" aria-hidden="true">R</span><span class="wordmark sm">Reeve</span></div>
       <div class="top-right">
         <span class="today" id="today"></span>
+        <button class="ghost" id="voice-train-btn">Voice</button>
         <button class="ghost" id="refresh-btn" aria-label="Refresh">Refresh</button>
         <button class="ghost" id="lock-btn">Lock</button>
       </div>
@@ -93,6 +94,24 @@
     </div>
 
     <footer class="foot" id="foot"></footer>
+  </div>
+
+  <div class="reader" id="trainer" hidden role="dialog" aria-modal="true" aria-labelledby="trainer-title">
+    <div class="reader-card trainer-card">
+      <div class="reader-head">
+        <span id="trainer-title" class="reader-title">Voice on this device</span>
+        <button class="ghost" id="trainer-close">Close</button>
+      </div>
+      <div class="trainer-body">
+        <p>Say your phrase a few times so Reeve learns how you sound through <strong id="t-device">this device's</strong> microphone. Three to five samples is plenty.</p>
+        <p class="t-msg" id="t-msg" role="status" aria-live="polite"></p>
+        <div class="meter"><i id="t-level"></i></div>
+        <div class="t-btns">
+          <button class="primary" id="t-rec">Record a sample</button>
+          <button class="ghost" id="t-test">Test my voice</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div class="reader" id="reader" hidden role="dialog" aria-modal="true" aria-labelledby="reader-title">

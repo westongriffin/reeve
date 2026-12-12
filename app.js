@@ -111,6 +111,7 @@
       $('voice-btn').hidden = !canVoice; $('voice-spacer').hidden = canVoice;
       $('lock-sub').textContent = canVoice ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
       applyLockState(body);
+      if (!body.locked && body.voiceLockedUntil) setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`, true);
     } catch { setKeypad(false); setMsg("Can't reach Reeve right now. The Mac mini may be offline."); }
   }
   async function submit(method, values) {
@@ -120,10 +121,12 @@
       if (status === 200 && body.token) { localStorage.setItem(TOKEN_KEY, body.token); setMsg(''); await loadDash(); return; }
       $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake');
       pin = ''; paintDots();
-      if (body && body.error === 'locked') applyLockState(body);
+      if (body && body.error === 'voice_locked') { setKeypad(true); setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`); }
+      else if (body && body.error === 'locked') applyLockState(body);
       else if (body && body.error === 'no_speech') { setKeypad(true); setMsg("I didn't catch that. Try again."); }
       else if (body && body.error === 'voice_offline') { setKeypad(true); setMsg('Voice check is offline. Use your PIN.'); }
       else { setKeypad(true); setMsg(method === 'pin' ? "That PIN didn't match." : "That didn't match. Try again or use your PIN."); }
+      if (method === 'voice' && status === 401 && body && body.voiceRemaining === 1) setMsg("That didn't match. One more voice try, then use your PIN.");
     } catch { setKeypad(true); setMsg("Can't reach Reeve right now."); }
     finally { busy = false; }
   }
@@ -137,9 +140,9 @@
   }
   async function listenPrint() {
     const btn = $('voice-btn');
-    btn.classList.add('listening'); setMsg('Listening… say your phrase.', true);
+    btn.classList.add('listening'); setMsg('Starting the microphone…', true);
     try {
-      const out = await ReeveRecorder.record();
+      const out = await ReeveRecorder.record({ onReady: () => setMsg('Speak now.', true) });
       btn.classList.remove('listening');
       if (!out.heard) { setMsg("I didn't hear anything. Try again."); return; }
       setMsg('Checking your voice…', true);
@@ -168,7 +171,7 @@
   }
   $('keypad').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (b) press(b.dataset.k); });
   document.addEventListener('keydown', (e) => {
-    if ($('lock').hidden) { if (e.key === 'Escape') closeReader(); return; }
+    if ($('lock').hidden) { if (e.key === 'Escape') { closeReader(); if (!tBusy) $('trainer').hidden = true; } return; }
     if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del');
   });
 
@@ -261,6 +264,42 @@
   $('lock-btn').addEventListener('click', async () => { try { await api('/api/lock', { method: 'POST', body: '{}' }); } catch {} localStorage.removeItem(TOKEN_KEY); showLock(); });
   $('refresh-btn').addEventListener('click', () => loadDash().catch(() => {}));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) loadDash().catch(() => {}); });
+
+  // ---------- voice trainer (signed-in only) ----------
+  let tBusy = false;
+  const tMsg = (t, cls = '') => { const m = $('t-msg'); m.textContent = t; m.className = 't-msg ' + cls; };
+  const devName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Macintosh/.test(navigator.userAgent) ? 'Mac' : 'this device';
+  $('voice-train-btn').addEventListener('click', () => {
+    $('t-device').textContent = `your ${devName()}'s`;
+    tMsg(window.ReeveRecorder && ReeveRecorder.supported() ? '' : "This browser can't record audio.", 'bad');
+    $('trainer').hidden = false;
+  });
+  $('trainer-close').addEventListener('click', () => { if (!tBusy) $('trainer').hidden = true; });
+  async function tCapture() {
+    tMsg('Starting the microphone…');
+    const out = await ReeveRecorder.record({ onReady: () => tMsg('Speak now.'), onLevel: (rms) => { $('t-level').style.width = Math.min(100, rms * 600) + '%'; } });
+    $('t-level').style.width = '0%';
+    if (!out.heard) { tMsg("I didn't hear anything. Try again.", 'bad'); return null; }
+    tMsg('Checking…');
+    return out.audio;
+  }
+  async function tRun(path, onOk) {
+    if (tBusy) return; tBusy = true; $('t-rec').disabled = $('t-test').disabled = true;
+    try {
+      const audio = await tCapture(); if (!audio) return;
+      const { status, body } = await api(path, { method: 'POST', body: JSON.stringify({ audio }) });
+      if (status !== 200) { tMsg((body && body.message) || 'That did not work. Try again.', 'bad'); return; }
+      onOk(body);
+    } catch (e) { if (e && e.message !== 'unauthorized') tMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone.", 'bad'); }
+    finally { tBusy = false; $('t-rec').disabled = $('t-test').disabled = false; }
+  }
+  $('t-rec').addEventListener('click', () => tRun('/api/voice/sample', (b) => {
+    tMsg(`Saved. ${b.deviceSamples} ${b.deviceSamples === 1 ? 'sample' : 'samples'} from your ${b.device}${b.deviceSamples < 3 ? '. A couple more helps.' : '. That should do it; try "Test my voice."'}`, 'good');
+  }));
+  $('t-test').addEventListener('click', () => tRun('/api/voice/test', (b) => {
+    const why = !b.words ? `the words didn't match (heard "${b.heard}")` : `voice similarity ${b.score}, needs ${b.threshold}`;
+    tMsg(b.pass ? `Pass: ${why}.` : `No match: ${why}.`, b.pass ? 'good' : 'bad');
+  }));
 
   // ---------- boot ----------
   if (token()) loadDash().catch(() => showLock()); else showLock();

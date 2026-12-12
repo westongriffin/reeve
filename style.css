@@ -157,3 +157,16 @@ a { color: inherit; }
   .keypad { gap: 12px 18px; }
   .keypad button, .k-spacer { width: 72px; height: 72px; }
 }
+
+/* ---------- voice trainer ---------- */
+.trainer-card { width: min(460px, 100%); }
+.trainer-body { padding: 18px 22px 24px; }
+.trainer-body p { margin: 0 0 12px; }
+.t-msg { min-height: 1.5em; color: var(--muted); }
+.t-msg.bad { color: var(--urgent); }
+.t-msg.good { color: var(--ok); }
+.meter { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; margin: 6px 0 16px; }
+.meter i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .08s; }
+.t-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+.primary { border: 0; background: var(--brand); color: var(--brand-ink); border-radius: 999px; padding: 9px 18px; font-weight: 600; }
+.t-btns button:disabled { opacity: .45; }
