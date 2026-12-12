@@ -8,6 +8,28 @@
 window.ReeveRecorder = (() => {
   const TARGET = 16000;
   const supported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
+  const PREF_KEY = 'reeve.mic';
+  // Preferred mic order: the one Wes picked on this device, then the Maono PD200W (his desk mic),
+  // then any Maono except the processed "AI Microphone", then the system default.
+  async function listInputs() {
+    let devs = await navigator.mediaDevices.enumerateDevices();
+    if (!devs.some((d) => d.kind === 'audioinput' && d.label)) {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+      devs = await navigator.mediaDevices.enumerateDevices();
+    }
+    return devs.filter((d) => d.kind === 'audioinput' && d.deviceId);
+  }
+  async function preferredInput() {
+    const inputs = await listInputs().catch(() => []);
+    const saved = localStorage.getItem(PREF_KEY);
+    return (saved && inputs.find((d) => d.deviceId === saved))
+      || inputs.find((d) => /pd200w/i.test(d.label))
+      || inputs.find((d) => /maono/i.test(d.label) && !/\bai\b/i.test(d.label))
+      || inputs.find((d) => d.deviceId === 'default')
+      || inputs[0] || null;
+  }
+  const choose = (deviceId) => localStorage.setItem(PREF_KEY, deviceId);
 
   function toWavBase64(samples, rate) {
     const ratio = rate / TARGET;
@@ -33,8 +55,14 @@ window.ReeveRecorder = (() => {
     return btoa(bin);
   }
 
-  async function record({ maxMs = 9000, silenceMs = 1500, minSpeechMs = 1000, onLevel, onReady } = {}) {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+  async function record({ maxMs = 9000, silenceMs = 1500, minSpeechMs = 1000, onLevel, onReady, onDevice } = {}) {
+    const base = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+    const pick = await preferredInput();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: pick ? { ...base, deviceId: { exact: pick.deviceId } } : base }); }
+    catch (e) { if (e && e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: base }); }
+    const track = stream.getAudioTracks()[0];
+    if (onDevice && track) onDevice(track.label || (pick && pick.label) || 'default microphone');
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
     try { await ctx.resume(); } catch {}
@@ -79,5 +107,21 @@ window.ReeveRecorder = (() => {
       src.connect(proc); proc.connect(ctx.destination);
     });
   }
-  return { supported, record };
+  return { supported, record, listInputs, preferredInput, choose };
 })();
+
+// Fills a <select> with this device's microphones and remembers the choice.
+// Only lists names once the browser already has mic permission (so opening a page never pops a prompt).
+window.ReeveMicPicker = async function (select) {
+  if (!select || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId);
+  const pick = devs.some((d) => d.label) ? await ReeveRecorder.preferredInput() : null;
+  if (!devs.some((d) => d.label)) {
+    select.innerHTML = '<option>Chosen automatically (Maono if present). Record once to list mics.</option>';
+    select.disabled = true; return;
+  }
+  select.disabled = false;
+  select.innerHTML = devs.map((d) => `<option value="${d.deviceId.replace(/"/g, '&quot;')}">${(d.label || 'Microphone').replace(/[<&]/g, '')}</option>`).join('');
+  if (pick) select.value = pick.deviceId;
+  select.onchange = () => ReeveRecorder.choose(select.value);
+};

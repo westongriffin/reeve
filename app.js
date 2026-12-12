@@ -273,12 +273,15 @@
     $('t-device').textContent = `your ${devName()}'s`;
     tMsg(window.ReeveRecorder && ReeveRecorder.supported() ? '' : "This browser can't record audio.", 'bad');
     $('trainer').hidden = false;
+    ReeveMicPicker($('t-mic'));
   });
   $('trainer-close').addEventListener('click', () => { if (!tBusy) $('trainer').hidden = true; });
   async function tCapture() {
     tMsg('Starting the microphone…');
-    const out = await ReeveRecorder.record({ onReady: () => tMsg('Speak now.'), onLevel: (rms) => { $('t-level').style.width = Math.min(100, rms * 600) + '%'; } });
+    let mic = 'microphone';
+    const out = await ReeveRecorder.record({ onDevice: (n) => { mic = n; }, onReady: () => tMsg(`Speak now (${mic}).`), onLevel: (rms) => { $('t-level').style.width = Math.min(100, rms * 600) + '%'; } });
     $('t-level').style.width = '0%';
+    ReeveMicPicker($('t-mic'));
     if (!out.heard) { tMsg("I didn't hear anything. Try again.", 'bad'); return null; }
     tMsg('Checking…');
     return out.audio;

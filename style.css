@@ -170,3 +170,5 @@ a { color: inherit; }
 .t-btns { display: flex; gap: 10px; flex-wrap: wrap; }
 .primary { border: 0; background: var(--brand); color: var(--brand-ink); border-radius: 999px; padding: 9px 18px; font-weight: 600; }
 .t-btns button:disabled { opacity: .45; }
+.t-label { display: block; font-size: 13px; color: var(--muted); margin: 4px 0 6px; }
+.t-sel { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); margin-bottom: 10px; }
