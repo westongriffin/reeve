@@ -451,7 +451,7 @@
   // ---------- wake word: "Reeve" ----------
   const WAKE_KEY = 'reeve.wake';
   const WAKE = /^\W*(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:reeve|reeves|reave|reve|reev|rieve|reef|reed|reave's|reeve's)\b[\s,.!?:;-]*/i;
-  let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) !== 'off', awaitingCmd = false, awaitTimer = null, wakeBusy = false;
+  let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) !== 'off', awaitingCmd = false, awaitTimer = null;
   const idleLabel = () => (wake ? 'Listening' : 'Standing by');
   function chime() {
     try {
@@ -467,18 +467,35 @@
   // Conversation mode (Wes, 2026-12-12): once logged in, everything said goes to Reeve; no wake word needed.
   // Ignore what speech-to-text tends to "hear" in background noise.
   const JUNK = /^(?:you|thank you|thanks|thanks for watching|bye|um+|uh+|hmm+|mm+|ah+|oh)[.!?,\s]*$/i;
-  async function onWakeSegment(audio) {
-    if (wakeBusy || chatLive || convState === 'speaking' || !$('lock').hidden) return;
-    wakeBusy = true;
+  // Don't answer half a thought: if what was heard trails off ("and...", "um", "I..."), hold it and join what comes next.
+  const TRAILS = /(?:\.\.\.|…|[,:;\-])\s*$|\b(?:and|but|or|so|because|cause|if|then|the|a|an|my|your|to|with|like|um+|uh+|er+|i|i'm)[.!?\s]*$/i;
+  const HOLD_MS = 3500;
+  let held = '', holdTimer = null, queued = 0, chain = Promise.resolve();
+  function dropHeld() { held = ''; clearTimeout(holdTimer); }
+  function holdOn() { clearTimeout(holdTimer); holdTimer = setTimeout(flushHeld, HOLD_MS); setCore('listening', 'Go on…'); }
+  function flushHeld() {
+    if (!held) return;
+    if (!$('lock').hidden) return dropHeld();
+    if (queued || (wake && wake.talking()) || chatLive || convState === 'speaking') return holdOn();
+    const out = held; dropHeld(); send(out);
+  }
+  function onWakeSegment(audio) {
+    if (chatLive || convState === 'speaking' || !$('lock').hidden) return;
+    queued++; // queue, so words spoken while the last bit is still being transcribed aren't lost
+    chain = chain.then(() => hearSegment(audio));
+  }
+  async function hearSegment(audio) {
     try {
       setCore('listening', 'Heard you…');
       const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio, prompt: "The assistant's name is Reeve. Transcript:" }) });
+      queued--;
       const text = status === 200 ? String(body.text || '').trim() : '';
       const cmd = text.replace(WAKE, '').trim();
-      if (!text || (cmd && JUNK.test(cmd))) { setCore('idle', idleLabel()); return; }
-      if (!cmd) { chime(); setCore('listening', 'Yes, Wes?'); return; } // just "Reeve"
-      send(cmd);
-    } catch { setCore('idle', idleLabel()); } finally { wakeBusy = false; }
+      if (!text || (cmd && JUNK.test(cmd))) { if (held) holdOn(); else setCore('idle', idleLabel()); return; }
+      if (!cmd) { chime(); setCore('listening', 'Yes, Wes?'); if (held) holdOn(); return; } // just "Reeve"
+      held = held ? `${held.replace(/(?:\.\.\.|…)\s*$/, '')} ${cmd}` : cmd;
+      if (TRAILS.test(held) || queued || (wake && wake.talking())) holdOn(); else flushHeld();
+    } catch { queued--; if (held) holdOn(); else setCore('idle', idleLabel()); }
   }
   async function startWake() {
     if (wake || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
@@ -511,7 +528,7 @@
     };
     document.addEventListener('pointerdown', go, true);
   }
-  function stopWake() { if (wake) { wake.stop(); wake = null; } awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
+  function stopWake() { if (wake) { wake.stop(); wake = null; } dropHeld(); awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
   function paintWake() {
     const sw = $('listen-switch');
     sw.textContent = wakeOn ? (wake ? 'On' : 'Tap') : 'Off'; sw.classList.toggle('off', !wakeOn);

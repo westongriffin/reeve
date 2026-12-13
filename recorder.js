@@ -179,6 +179,7 @@ window.ReeveRecorder = (() => {
     src.connect(proc); proc.connect(ctx.destination);
     await new Promise((res, rej) => { const t = setTimeout(() => { if (!ready) { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((x) => x.stop()); try { ctx.close(); } catch {} rej(noAudio()); } else res(); }, 3000); const iv = setInterval(() => { if (ready) { clearTimeout(t); clearInterval(iv); res(); } }, 50); });
     return {
+      talking() { return !paused && !!seg; },
       pause() { paused = true; },
       resume() { paused = false; },
       stop() { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} },
