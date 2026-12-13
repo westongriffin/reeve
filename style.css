@@ -357,3 +357,8 @@ svg path[fill="currentColor"] { stroke: none; }
 .topbar .chip-info b { font-size: 12.5px; }
 .operator span { white-space: nowrap; }
 @media (max-width: 1380px) { .topbar .operator span { display: none; } .search { width: 210px; } }
+
+/* mute button */
+.mute-btn .ico-off { display: none; }
+.mute-btn.muted { color: var(--amber); border-color: rgba(255,181,71,.55); background: rgba(255,181,71,.1); }
+.mute-btn.muted .ico-on { display: none; } .mute-btn.muted .ico-off { display: block; }

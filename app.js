@@ -330,57 +330,75 @@
     if (cur) out.push(cur);
     return out;
   }
-  function stopSpeaking() { speakToken++; try { if (currentSrc) currentSrc.stop(); } catch {} currentSrc = null; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {} }
-  function doneSpeaking() { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 400); }
-  async function speak(text) {
-    if (!speakOn) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); return; }
-    stopSpeaking(); const my = speakToken;
-    const clean = cleanForSpeech(text); if (!clean) return doneSpeaking();
-    const ctx = ensurePlayCtx();
-    const fetchChunk = (t) => fetch(API + '/api/tts', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ text: t }), cache: 'no-store', credentials: 'omit' })
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('tts'))))
-      .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej)));
-    convState = 'speaking'; setCore('speaking'); waveLevel = 0.5;
-    const chunks = chunksFor(clean);
-    try {
-      if (!ctx) throw new Error('no audio');
-      let next = fetchChunk(chunks[0]);
-      for (let i = 0; i < chunks.length; i++) {
-        const buf = await next; if (my !== speakToken) return;
-        next = i + 1 < chunks.length ? fetchChunk(chunks[i + 1]) : null; if (next) next.catch(() => {});
-        await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
-        if (my !== speakToken) return;
-      }
-      doneSpeaking();
-    } catch { if (my === speakToken) speakBrowser(clean); }
+  // Speech queue: sentences are spoken as soon as they're written, while Reeve keeps working.
+  let sq = [], sqBusy = false, chatLive = false;
+  function stopSpeaking() { speakToken++; sq = []; sqBusy = false; try { if (currentSrc) currentSrc.stop(); } catch {} currentSrc = null; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {} }
+  function doneSpeaking() { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 500); }
+  const fetchTTS = (t) => { const ctx = ensurePlayCtx(); return fetch(API + '/api/tts', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ text: t }), cache: 'no-store', credentials: 'omit' })
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('tts'))))
+    .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej))); };
+  function say(text) {
+    if (!speakOn) return;
+    const clean = cleanForSpeech(text); if (!clean) return;
+    chunksFor(clean).forEach((t) => { const item = { t, p: null }; sq.push(item); });
+    if (sq[0] && !sq[0].p) { sq[0].p = fetchTTS(sq[0].t); sq[0].p.catch(() => {}); }
+    pump();
   }
+  async function pump() {
+    if (sqBusy) return;
+    const item = sq.shift();
+    if (!item) { if (!chatLive && convState === 'speaking') doneSpeaking(); return; }
+    sqBusy = true; const my = speakToken;
+    convState = 'speaking'; setCore('speaking'); waveLevel = 0.5;
+    if (!item.p) item.p = fetchTTS(item.t);
+    if (sq[0] && !sq[0].p) { sq[0].p = fetchTTS(sq[0].t); sq[0].p.catch(() => {}); } // prepare the next sentence while this one plays
+    try {
+      const buf = await item.p; if (my !== speakToken) return;
+      const ctx = ensurePlayCtx();
+      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
+    } catch {
+      if (my !== speakToken) return;
+      await new Promise((res) => speakBrowser(item.t, res));
+    }
+    if (my !== speakToken) return;
+    sqBusy = false;
+    if (!sq.length && chatLive) { convState = 'thinking'; setCore('thinking'); }
+    pump();
+  }
+  function speak(text) { stopSpeaking(); say(text); }
   // Fallback if the speech service is down: the device's built-in voice.
   function pickVoice() {
     const vs = speechSynthesis.getVoices();
     return vs.find((v) => /Daniel/.test(v.name) && /en-GB/.test(v.lang)) || vs.find((v) => /en-GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
   }
-  function speakBrowser(clean) {
-    if (!('speechSynthesis' in window)) return doneSpeaking();
-    speechSynthesis.cancel();
+  function speakBrowser(clean, done) {
+    if (!('speechSynthesis' in window)) return done && done();
     const u = new SpeechSynthesisUtterance(clean);
     const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
-    u.onstart = () => { convState = 'speaking'; setCore('speaking'); waveLevel = 0.5; };
-    u.onend = u.onerror = doneSpeaking;
+    u.onend = u.onerror = () => done && done();
     speechSynthesis.speak(u);
   }
   function primeSpeech() { ensurePlayCtx(); }
 
   async function send(message) {
-    message = message.trim(); if (!message || convState === 'thinking') return;
+    message = message.trim(); if (!message || chatLive) return;
     primeSpeech(); stopSpeaking();
     addMsg('user', markdown(message));
     if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
-    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause();
+    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause(); chatLive = true;
     const el = addMsg('reeve', '<span class="tool">Working…</span>');
-    let text = [], toolLine = el.querySelector('.tool');
+    const toolLine = el.querySelector('.tool');
+    let shown = '', spokenUpTo = 0, any = false;
+    const paint = () => { el.innerHTML = `<span class="who">Reeve</span>${markdown(shown)}`; el.appendChild(toolLine); convo.scrollTop = convo.scrollHeight; };
+    // Speak every complete sentence as soon as it appears.
+    const speakReady = (flush) => {
+      const pending = shown.slice(spokenUpTo);
+      const m = flush ? pending : (pending.match(/^[\s\S]*[.!?:](?=\s)/) || [''])[0];
+      if (m.trim().length >= (flush ? 1 : 12)) { say(m); spokenUpTo += m.length; }
+    };
     try {
       const res = await fetch(API + '/api/chat', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ message }), cache: 'no-store', credentials: 'omit' });
-      if (res.status === 401) { localStorage.removeItem(TOKEN_KEY); showLock(); return; }
+      if (res.status === 401) { chatLive = false; localStorage.removeItem(TOKEN_KEY); showLock(); return; }
       if (!res.ok || !res.body) { let b = {}; try { b = await res.json(); } catch {} throw new Error(b.message || 'Reeve is unavailable right now.'); }
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
@@ -391,21 +409,26 @@
           const block = buf.slice(0, idx); buf = buf.slice(idx + 2);
           const ev = (/^event: (.*)$/m.exec(block) || [])[1], raw = (/^data: (.*)$/m.exec(block) || [])[1];
           let d = {}; try { d = JSON.parse(raw || '{}'); } catch {}
-          if (ev === 'tool') { toolLine.textContent = d.label + '…'; setCore('thinking', d.label.split(' ')[0]); }
-          if (ev === 'text') { text.push(d.text); el.innerHTML = `<span class="who">Reeve</span>${markdown(text.join('\n\n'))}`; el.appendChild(toolLine); convo.scrollTop = convo.scrollHeight; }
+          if (ev === 'delta') { any = true; shown += d.text; paint(); speakReady(false); }
+          if (ev === 'block_end') { speakReady(true); if (shown && !/\n\n$/.test(shown)) { shown += '\n\n'; spokenUpTo = shown.length; } }
+          if (ev === 'text' && !any) { shown += (shown ? '\n\n' : '') + d.text; paint(); say(d.text); spokenUpTo = shown.length; }
+          if (ev === 'tool') { toolLine.textContent = d.label + '…'; if (convState !== 'speaking') setCore('thinking', d.label.split(' ')[0]); }
           if (ev === 'error') throw new Error(d.message);
         }
       }
+      speakReady(true);
       toolLine.remove();
-      if (!text.length) throw new Error('I came back empty. Try again.');
-      speak(text[text.length - 1]);
+      if (!shown.trim()) throw new Error('I came back empty. Try again.');
+      chatLive = false;
+      if (!sqBusy && !sq.length) doneSpeaking();
       loadDash(true).catch(() => {});
     } catch (e) {
+      chatLive = false; stopSpeaking();
       el.classList.add('err'); el.innerHTML = `<span class="who">Reeve</span><p>${esc(e.message || 'Something went wrong.')}</p>`;
-      convState = 'idle'; setCore('idle', idleLabel()); wakeResume();
+      doneSpeaking();
     }
-    if (!speakOn) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); }
   }
+
   // Typing: tap the core to open a text box under it.
   let activationTap = false;
   const typeBox = $('talk'), typeInput = $('talk-input');
@@ -416,15 +439,20 @@
   typeBox.addEventListener('submit', (e) => { e.preventDefault(); const v = typeInput.value; typeInput.value = ''; typeBox.hidden = true; typeInput.blur(); send(v); });
   typeInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { typeInput.value = ''; typeBox.hidden = true; } });
   $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
-  function paintSpeak() { $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn); }
-  function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn) { stopSpeaking(); doneSpeaking(); } }
+  function paintSpeak() {
+    $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn);
+    const m = $('mute-btn'); m.classList.toggle('muted', !speakOn); m.setAttribute('aria-pressed', String(!speakOn));
+    m.setAttribute('aria-label', speakOn ? 'Mute Reeve' : 'Unmute Reeve'); m.title = speakOn ? 'Mute Reeve' : 'Unmute Reeve';
+  }
+  function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn) { stopSpeaking(); if (chatLive) { convState = 'thinking'; setCore('thinking'); } else doneSpeaking(); } }
   paintSpeak();
+  $('mute-btn').addEventListener('click', toggleSpeak);
 
   // ---------- wake word: "Reeve" ----------
   const WAKE_KEY = 'reeve.wake';
   const WAKE = /^\W*(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:reeve|reeves|reave|reve|reev|rieve|reef|reed|reave's|reeve's)\b[\s,.!?:;-]*/i;
   let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) !== 'off', awaitingCmd = false, awaitTimer = null, wakeBusy = false;
-  const idleLabel = () => (wake ? 'Say "Reeve"' : 'Standing by');
+  const idleLabel = () => (wake ? 'Listening' : 'Standing by');
   function chime() {
     try {
       const C = window.AudioContext || window.webkitAudioContext; const a = new C();
@@ -436,31 +464,27 @@
   }
   function wakePause() { if (wake) wake.pause(); }
   function wakeResume() { if (wake && convState === 'idle') { wake.resume(); if (!awaitingCmd) setCore('idle', idleLabel()); } }
+  // Conversation mode (Wes, 2026-12-12): once logged in, everything said goes to Reeve; no wake word needed.
+  // Ignore what speech-to-text tends to "hear" in background noise.
+  const JUNK = /^(?:you|thank you|thanks|thanks for watching|bye|um+|uh+|hmm+|mm+|ah+|oh)[.!?,\s]*$/i;
   async function onWakeSegment(audio) {
-    if (wakeBusy || convState === 'thinking' || convState === 'speaking') return;
+    if (wakeBusy || chatLive || convState === 'speaking' || !$('lock').hidden) return;
     wakeBusy = true;
     try {
+      setCore('listening', 'Heard you…');
       const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio, prompt: "The assistant's name is Reeve. Transcript:" }) });
       const text = status === 200 ? String(body.text || '').trim() : '';
-      if (!text) return;
-      if (awaitingCmd) {
-        clearTimeout(awaitTimer); awaitingCmd = false;
-        const cmd = text.replace(WAKE, '').trim() || text;
-        send(cmd); return;
-      }
-      const m = WAKE.exec(text);
-      if (!m) return;
-      const rest = text.slice(m[0].length).trim();
-      if (rest.split(/\s+/).filter((w) => /\w/.test(w)).length >= 2) { send(rest); return; }
-      awaitingCmd = true; wakePause(); chime(); setCore('listening', 'Yes, Wes?');
-      setTimeout(() => wake && wake.resume(), 350);
-      awaitTimer = setTimeout(() => { awaitingCmd = false; setCore('idle', idleLabel()); }, 9000);
-    } catch {} finally { wakeBusy = false; }
+      const cmd = text.replace(WAKE, '').trim();
+      if (!text || (cmd && JUNK.test(cmd))) { setCore('idle', idleLabel()); return; }
+      if (!cmd) { chime(); setCore('listening', 'Yes, Wes?'); return; } // just "Reeve"
+      send(cmd);
+    } catch { setCore('idle', idleLabel()); } finally { wakeBusy = false; }
   }
   async function startWake() {
     if (wake || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
     try {
       wake = await ReeveRecorder.listen({
+        endSilenceMs: 1200, maxSegMs: 20000,
         onSegment: onWakeSegment,
         onLevel: (r) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore) mainCore.setLevel(r * 4); } },
         onReady: () => setCore('idle', idleLabel()),
@@ -477,7 +501,7 @@
   let tapArmed = false, tapTries = 0;
   function armTapToWake() {
     // After the first try the iPhone usually showed its microphone permission pop-up, which cancels the audio; one more tap fixes it.
-    setCore('idle', tapTries ? 'Tap once more to start listening' : 'Tap anywhere to listen for "Reeve"');
+    setCore('idle', tapTries ? 'Tap once more to start listening' : 'Tap anywhere to start talking');
     if (tapArmed) return; tapArmed = true;
     const go = (ev) => {
       if (ev.target.closest && ev.target.closest('#nav-listen, .overlay, input, a')) return;

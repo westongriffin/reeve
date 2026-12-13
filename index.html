@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=b334071b3a">
+  <link rel="stylesheet" href="style.css?v=505871ce1f">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=8cacd24b2e" defer></script>
   <script src="core.js?v=31dda99f4e" defer></script>
-  <script src="app.js?v=a89b05b0a6" defer></script>
+  <script src="app.js?v=626ee3db64" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -60,7 +60,7 @@
         <button data-nav="records-panel"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5"/></svg>Records<span class="badge" id="nav-records"></span></button>
         <button data-nav="decisions-panel"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg>Decisions</button>
         <button data-nav="new-convo"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5"/></svg>New conversation</button>
-        <button data-nav="listen" id="nav-listen"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening for "Reeve"<span class="switch" id="listen-switch">On</span></button>
+        <button data-nav="listen" id="nav-listen"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening<span class="switch" id="listen-switch">On</span></button>
         <button data-nav="speak" id="nav-speak"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Voice replies<span class="switch" id="speak-switch">On</span></button>
         <button data-nav="voice"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Voice Training</button>
       </nav>
@@ -68,7 +68,7 @@
         <h3>Voice status</h3>
         <div class="wave" id="side-wave" aria-hidden="true"></div>
         <p class="side-state" id="side-state">Standing by</p>
-        <small class="muted">Say "Reeve," or tap the core to type</small>
+        <small class="muted">Just talk, or tap the core to type</small>
       </div>
       <button class="side-lock" id="lock-btn">Lock Reeve</button>
     </aside>
@@ -82,6 +82,7 @@
         <div class="top-right">
           <label class="search hide-sm"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><input id="search" type="search" placeholder="Search loops and records" autocomplete="off"></label>
           <div class="chip-info hide-sm"><small id="w-place">Frisco, TX</small><b id="w-temp">—</b></div>
+          <button class="icon-btn mute-btn" id="mute-btn" aria-pressed="false" aria-label="Mute Reeve" title="Mute Reeve"><svg class="ico-on" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="ico-off" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9l5 6M22 9l-5 6"/></svg></button>
           <button class="icon-btn" id="refresh-btn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
           <button class="icon-btn show-sm" id="lock-btn-sm" aria-label="Lock"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
           <div class="operator hide-sm"><span><b>Wes Griffin</b><small>Principal</small></span><i>W</i></div>
