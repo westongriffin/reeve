@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=25e79b29a1">
+  <link rel="stylesheet" href="style.css?v=b8f5ab945e">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=c15c2283ba" defer></script>
   <script src="core.js?v=389e699b3f" defer></script>
-  <script src="app.js?v=68405711ba" defer></script>
+  <script src="app.js?v=f9e693db54" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -82,7 +82,6 @@
         <div class="top-right">
           <label class="search hide-sm"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><input id="search" type="search" placeholder="Search loops and records" autocomplete="off"></label>
           <div class="chip-info hide-sm"><small id="w-place">Frisco, TX</small><b id="w-temp">—</b></div>
-          <button class="icon-btn mute-btn" id="mute-btn" aria-pressed="false" aria-label="Mute Reeve" title="Mute Reeve"><svg class="ico-on" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="ico-off" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM17 9l5 6M22 9l-5 6"/></svg></button>
           <button class="icon-btn" id="refresh-btn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
           <button class="icon-btn show-sm" id="lock-btn-sm" aria-label="Lock"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
           <div class="operator hide-sm"><span><b>Wes Griffin</b><small>Principal</small></span><i>W</i></div>
@@ -103,6 +102,7 @@
               <span class="core-state" id="core-state">Standing by</span>
             </div>
           </div>
+          <button type="button" class="listen-btn" id="core-listen">Stop listening</button>
           <div class="convo" id="convo" aria-live="polite"></div>
           <form class="type-box" id="talk" autocomplete="off" hidden>
             <input id="talk-input" placeholder="Type to Reeve…" aria-label="Message Reeve" maxlength="4000" enterkeyhint="send">

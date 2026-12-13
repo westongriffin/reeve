@@ -363,7 +363,6 @@ svg path[fill="currentColor"] { stroke: none; }
 .operator span { white-space: nowrap; }
 @media (max-width: 1380px) { .topbar .operator span { display: none; } .search { width: 210px; } }
 
-/* mute button */
-.mute-btn .ico-off { display: none; }
-.mute-btn.muted { color: var(--amber); border-color: rgba(255,181,71,.55); background: rgba(255,181,71,.1); }
-.mute-btn.muted .ico-on { display: none; } .mute-btn.muted .ico-off { display: block; }
+/* stop / start listening, under the core */
+.listen-btn { align-self: center; margin: 0 0 12px; position: relative; font: 600 11px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--cyan-2); background: rgba(53,211,255,.1); border: 1px solid rgba(53,211,255,.35); border-radius: 999px; padding: 11px 20px; cursor: pointer; }
+.listen-btn.off { color: var(--amber); border-color: rgba(255,181,71,.55); background: rgba(255,181,71,.1); }

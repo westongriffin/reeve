@@ -566,12 +566,9 @@
   $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
   function paintSpeak() {
     $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn);
-    const m = $('mute-btn'); m.classList.toggle('muted', !speakOn); m.setAttribute('aria-pressed', String(!speakOn));
-    m.setAttribute('aria-label', speakOn ? 'Mute Reeve' : 'Unmute Reeve'); m.title = speakOn ? 'Mute Reeve' : 'Unmute Reeve';
   }
   function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn) { stopSpeaking(); if (chatLive) { convState = 'thinking'; setCore('thinking'); } else doneSpeaking(); } }
   paintSpeak();
-  $('mute-btn').addEventListener('click', toggleSpeak);
 
   // ---------- wake word: "Reeve" ----------
   const WAKE_KEY = 'reeve.wake';
@@ -656,9 +653,12 @@
   }
   function stopWake() { if (wake) { wake.stop(); wake = null; } dropHeld(); awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
   function paintWake() {
+    const lb = $('core-listen'), live = wakeOn && !!wake;
+    lb.textContent = live ? 'Stop listening' : 'Start listening'; lb.classList.toggle('off', !live);
     const sw = $('listen-switch');
     sw.textContent = wakeOn ? (wake ? 'On' : 'Tap') : 'Off'; sw.classList.toggle('off', !wakeOn);
   }
+  $('core-listen').addEventListener('click', () => { if (wakeOn && !wake) startWake(); else toggleListen(); });
   function toggleListen() {
     if (wakeOn) { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); stopWake(); setCore('idle', 'Listening paused'); }
     else { wakeOn = true; localStorage.setItem(WAKE_KEY, 'on'); startWake(); }
