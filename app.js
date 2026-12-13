@@ -603,7 +603,7 @@
       wake = await ReeveRecorder.listen({
         endSilenceMs: 1200, maxSegMs: 20000,
         onSegment: (a) => ($('lock').hidden ? onWakeSegment(a) : lockSegment(a)),
-        onLevel: (r, loud) => { if (!$('lock').hidden) { if (lockCore) lockCore.setLevel(loud ? r * 8 : 0); return; } if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore && loud) mainCore.heard(); } },
+        onLevel: (r, loud) => { watchForBargeIn(r); if (!$('lock').hidden) { if (lockCore) lockCore.setLevel(loud ? r * 8 : 0); return; } if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore && loud) mainCore.heard(); } },
         onReady: () => { if ($('lock').hidden) setCore('idle', idleLabel()); },
       });
       tapTries = 0; if ($('lock').hidden) setCore('idle', idleLabel());
