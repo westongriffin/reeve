@@ -86,7 +86,7 @@
     setKeypad(true);
   }
   async function showLock() {
-    if (typeof stopWake === 'function' && wake) stopWake();
+    if (typeof dropHeld === 'function') dropHeld();
     $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; $('lock').hidden = false;
     if (!lockCore && window.ReeveCore) lockCore = ReeveCore.mount($('lock-canvas'), { points: 220, platform: false, small: true });
     pin = ''; paintDots(); setMsg('');
@@ -98,16 +98,77 @@
       $('lock-sub').textContent = voiceMode ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
       applyLockState(body);
       if (!body.locked && body.voiceLockedUntil) setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`, true);
+      lockVoiceOk = voiceMode === 'print' && !body.hard && !body.voiceLockedUntil;
+      startLockFlow();
     } catch { setKeypad(false); setMsg("Can't reach Reeve right now. The Mac mini may be offline."); }
   }
+
+  // ---------- lock screen: greet in Fable's voice, then listen for the phrase (Wes, 2026-12-12) ----------
+  // Browsers allow sound and audio processing only after a tap unless the site is allowed to autoplay,
+  // so: try right away (the mic permission pop-up appears on load); if audio is blocked, the first tap anywhere starts it.
+  let greeted = false, lockVoiceOk = false, lockTapArmed = false;
+  async function playGreeting() {
+    if (greeted || $('lock').hidden) return; greeted = true;
+    try {
+      const r = await fetch(API + '/api/greeting', { cache: 'no-store', credentials: 'omit' });
+      const text = decodeURIComponent(r.headers.get('X-Greeting') || '');
+      if (text) $('lock-sub').textContent = text;
+      if (!r.ok || !/audio/.test(r.headers.get('Content-Type') || '') || !speakOn) return;
+      const ctx = ensurePlayCtx(); const buf = await new Promise(async (res, rej) => ctx.decodeAudioData(await r.arrayBuffer(), res, rej));
+      if ($('lock').hidden) return;
+      if (wake) wake.pause();
+      if (lockCore) lockCore.setState('speaking');
+      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
+    } catch {} finally {
+      if (lockCore) lockCore.setState('idle');
+      if (wake && $('lock').hidden === false) { setTimeout(() => wake && wake.resume(), 250); if (lockVoiceOk) setMsg('Listening for your phrase…', true); }
+    }
+  }
+  async function startLockFlow() {
+    if ($('lock').hidden) return;
+    const ctx = ensurePlayCtx();
+    const audioOk = ctx && ctx.state === 'running';
+    let err = null;
+    if (lockVoiceOk && !wake) err = await startWake({ fromLock: true });
+    if (err && err.name !== 'NoAudioError') { lockVoiceOk = false; setMsg(micError(err)); }
+    if (audioOk && (wake || !lockVoiceOk)) return playGreeting();
+    armLockTap();
+  }
+  function armLockTap() {
+    if (lockTapArmed || $('lock').hidden) return; lockTapArmed = true;
+    if (!$('lock-msg').textContent) setMsg('Tap anywhere to begin', true);
+    const go = () => {
+      document.removeEventListener('pointerdown', go, true); lockTapArmed = false;
+      ensurePlayCtx();
+      (async () => {
+        let err = null;
+        if (lockVoiceOk && !wake) err = await startWake({ fromLock: true });
+        if (!wake && err && err.name === 'NoAudioError') return armLockTap(); // e.g. the permission pop-up interrupted: one more tap
+        if (err) { lockVoiceOk = false; setMsg(micError(err)); } else setMsg('');
+        playGreeting();
+      })();
+    };
+    document.addEventListener('pointerdown', go, true);
+  }
+  async function lockSegment(audio) {
+    if (busy || !lockVoiceOk || $('lock').hidden) return;
+    if (wake) wake.pause();
+    if (lockCore) lockCore.setState('thinking'); setMsg('Checking your voice…', true);
+    autoAttempt = true;
+    await submit('voice', [audio]);
+    autoAttempt = false;
+    if (!$('lock').hidden && wake) { wake.resume(); if (lockCore) lockCore.setState('idle'); }
+  }
+  let autoAttempt = false;
   async function submit(method, values) {
     if (busy) return; busy = true; setKeypad(false);
     try {
       const { status, body } = await api('/api/unlock', { method: 'POST', body: JSON.stringify({ method, values }) });
       if (status === 200 && body.token) { localStorage.setItem(TOKEN_KEY, body.token); setMsg(''); await enter(); return; }
+      if (autoAttempt && body && (body.error === 'no_speech' || (body.error === 'wrong' && body.phrase === false))) { setMsg('Listening for your phrase…', true); setKeypad(true); return; }
       $('dots').classList.remove('shake'); void $('dots').offsetWidth; $('dots').classList.add('shake');
       pin = ''; paintDots();
-      if (body && body.error === 'voice_locked') { setKeypad(true); setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`); }
+      if (body && body.error === 'voice_locked') { lockVoiceOk = false; if (wake) wake.pause(); setKeypad(true); setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`); }
       else if (body && body.error === 'locked') applyLockState(body);
       else if (body && body.error === 'no_speech') { setKeypad(true); setMsg("I didn't catch that. Try again."); }
       else if (body && body.error === 'voice_offline') { setKeypad(true); setMsg('Voice check is offline. Use your PIN.'); }
@@ -512,18 +573,19 @@
       if (TRAILS.test(held) || queued || (wake && wake.talking())) holdOn(); else flushHeld();
     } catch { queued--; if (held) holdOn(); else setCore('idle', idleLabel()); }
   }
-  async function startWake() {
+  async function startWake(opts = {}) {
     if (wake || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
     try {
       wake = await ReeveRecorder.listen({
         endSilenceMs: 1200, maxSegMs: 20000,
-        onSegment: onWakeSegment,
-        onLevel: (r, loud) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore && loud) mainCore.heard(); } },
-        onReady: () => setCore('idle', idleLabel()),
+        onSegment: (a) => ($('lock').hidden ? onWakeSegment(a) : lockSegment(a)),
+        onLevel: (r, loud) => { if (!$('lock').hidden) { if (lockCore) lockCore.setLevel(loud ? r * 8 : 0); return; } if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore && loud) mainCore.heard(); } },
+        onReady: () => { if ($('lock').hidden) setCore('idle', idleLabel()); },
       });
-      tapTries = 0; setCore('idle', idleLabel());
+      tapTries = 0; if ($('lock').hidden) setCore('idle', idleLabel());
     } catch (e) {
       wake = null;
+      if (opts.fromLock) return e; // the lock screen decides what to do
       if (e && e.name === 'NoAudioError') { armTapToWake(); }  // iPhone: audio may only start from a tap
       else { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked for wake word' : 'Wake word unavailable'); }
     }
@@ -620,7 +682,9 @@
     setCore('idle');
     requestAnimationFrame(drawConstellation);
     tickClock(); loadSystem(); loadWeather(); loadHistory();
-    paintWake(); if (wakeOn) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
+    if (wake && !wakeOn) stopWake();
+    if (wake) { wake.resume(); setCore('idle', idleLabel()); }
+    paintWake(); if (wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
     timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
