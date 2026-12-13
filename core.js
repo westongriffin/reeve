@@ -33,6 +33,7 @@ window.ReeveCore = (() => {
     const sats = [0, 1, 2].map((i) => ({ ring: i, a: Math.random() * Math.PI * 2, s: 0.004 + i * 0.002 }));
     let w = 0, h = 0, dpr = 1, rot = 0, tilt = 0.32, t = 0, raf = 0;
     let state = 'idle', cur = { ...STATE.idle }, level = 0, ripple = 0;
+    let heardAt = -1e9, voice = 0, out = 0, outSm = 0, talk = 0;
 
     function resize() {
       const r = canvas.getBoundingClientRect();
@@ -49,18 +50,26 @@ window.ReeveCore = (() => {
       cur.spin = lerp(cur.spin, target.spin, 0.04); cur.glow = lerp(cur.glow, target.glow, 0.05);
       cur.hue = cur.hue.map((v, i) => lerp(v, target.hue[i], 0.05));
       t += 1; rot += reduce ? cur.spin * 0.2 : cur.spin;
-      if (state === 'speaking') ripple = (ripple + 0.02) % 1;
-      const [cr, cg, cb] = cur.hue.map(Math.round);
+      // voice: eases in while Wes talks (colour glow only). talk: eases in while Reeve talks (pulse + ripples).
+      const heard = performance.now() - heardAt < 450 && state !== 'speaking' && state !== 'thinking';
+      voice = lerp(voice, heard ? 1 : 0, heard ? 0.08 : 0.04);
+      talk = lerp(talk, state === 'speaking' ? 1 : 0, 0.05);
+      outSm = lerp(outSm, out, 0.12);
+      ripple = (ripple + 0.008) % 1;
+      const gold = [255, 190, 90];
+      const [cr, cg, cb] = cur.hue.map((v, i) => Math.round(lerp(v, gold[i], voice)));
+      const glow = cur.glow + voice * 0.9 + talk * outSm * 0.5;
       const col = (a) => `rgba(${cr},${cg},${cb},${a})`;
       const cx = w / 2, cy = h * (platform ? 0.46 : 0.5);
       const base = Math.min(w, h) * (small ? 0.36 : 0.3);
-      const pulse = state === 'listening' ? 1 + level * 0.18 : 1 + Math.sin(t * 0.03) * 0.012;
+      const breathe = reduce ? 0 : talk * (0.03 * Math.sin(t * 0.09) + outSm * 0.11);
+      const pulse = (state === 'listening' ? 1 + level * 0.18 : 1 + Math.sin(t * 0.03) * 0.012 * (1 - voice)) + breathe;
       const R = base * pulse;
       ctx.clearRect(0, 0, w, h);
 
       // glow
       const g = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.9);
-      g.addColorStop(0, col(0.22 * cur.glow)); g.addColorStop(0.45, col(0.08 * cur.glow)); g.addColorStop(1, col(0));
+      g.addColorStop(0, col(0.22 * glow)); g.addColorStop(0.45, col(0.08 * glow)); g.addColorStop(1, col(0));
       ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
 
       // platform
@@ -71,7 +80,7 @@ window.ReeveCore = (() => {
           ctx.strokeStyle = col(0.32 - i * 0.05); ctx.lineWidth = 1; ctx.stroke();
         }
         const pg = ctx.createRadialGradient(cx, cy + R * 1.18, 0, cx, cy + R * 1.18, R * 0.9);
-        pg.addColorStop(0, col(0.35 * cur.glow)); pg.addColorStop(1, col(0));
+        pg.addColorStop(0, col(Math.min(1, 0.35 * glow))); pg.addColorStop(1, col(0));
         ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(cx, cy + R * 1.18, R * 0.9, R * 0.16, 0, 0, Math.PI * 2); ctx.fill();
       }
 
@@ -115,11 +124,11 @@ window.ReeveCore = (() => {
         });
       }
       // speaking ripples
-      if (state === 'speaking') {
+      if (talk > 0.01) {
         for (let k = 0; k < 2; k++) {
           const p = (ripple + k * 0.5) % 1;
           ctx.beginPath(); ctx.arc(cx, cy, R * (1 + p * 0.7), 0, Math.PI * 2);
-          ctx.strokeStyle = col(0.35 * (1 - p)); ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.strokeStyle = col(0.35 * talk * Math.min(1, p * 5) * (1 - p)); ctx.lineWidth = 1.5; ctx.stroke();
         }
       }
       raf = requestAnimationFrame(frame);
@@ -130,6 +139,8 @@ window.ReeveCore = (() => {
     return {
       setState(s) { if (STATE[s]) state = s; },
       setLevel(v) { level = Math.max(0, Math.min(1, v)); },
+      heard() { heardAt = performance.now(); },
+      setOutput(v) { out = Math.max(0, Math.min(1, v)); },
       destroy() { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener('visibilitychange', onVis); },
     };
   }

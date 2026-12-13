@@ -296,7 +296,7 @@
     const el = document.createElement('div');
     el.className = `msg ${role} ${cls}`;
     el.innerHTML = `<span class="who">${role === 'user' ? 'Wes' : 'Reeve'}</span>${html}`;
-    convo.appendChild(el); convo.scrollTop = convo.scrollHeight;
+    convo.prepend(el); convo.scrollTop = 0;
     return el;
   }
   async function loadHistory() {
@@ -344,6 +344,21 @@
     if (sq[0] && !sq[0].p) { sq[0].p = fetchTTS(sq[0].t); sq[0].p.catch(() => {}); }
     pump();
   }
+  // Reeve's own loudness drives the core's pulse while speaking.
+  let analyser = null;
+  function meter(ctx, src) {
+    if (!analyser) { analyser = ctx.createAnalyser(); analyser.fftSize = 1024; analyser.connect(ctx.destination); }
+    src.connect(analyser);
+    const d = new Float32Array(analyser.fftSize);
+    const tick = () => {
+      if (currentSrc !== src || !sqBusy) { if (mainCore) mainCore.setOutput(0); return; }
+      analyser.getFloatTimeDomainData(d);
+      let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+      if (mainCore) mainCore.setOutput(Math.sqrt(sum / d.length) * 5);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
   async function pump() {
     if (sqBusy) return;
     const item = sq.shift();
@@ -355,7 +370,7 @@
     try {
       const buf = await item.p; if (my !== speakToken) return;
       const ctx = ensurePlayCtx();
-      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
+      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; meter(ctx, src); src.onended = res; currentSrc = src; src.start(); });
     } catch {
       if (my !== speakToken) return;
       await new Promise((res) => speakBrowser(item.t, res));
@@ -389,7 +404,7 @@
     const el = addMsg('reeve', '<span class="tool">Working…</span>');
     const toolLine = el.querySelector('.tool');
     let shown = '', spokenUpTo = 0, any = false;
-    const paint = () => { el.innerHTML = `<span class="who">Reeve</span>${markdown(shown)}`; el.appendChild(toolLine); convo.scrollTop = convo.scrollHeight; };
+    const paint = () => { el.innerHTML = `<span class="who">Reeve</span>${markdown(shown)}`; el.appendChild(toolLine); };
     // Speak every complete sentence as soon as it appears.
     const speakReady = (flush) => {
       const pending = shown.slice(spokenUpTo);
@@ -503,7 +518,7 @@
       wake = await ReeveRecorder.listen({
         endSilenceMs: 1200, maxSegMs: 20000,
         onSegment: onWakeSegment,
-        onLevel: (r) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore) mainCore.setLevel(r * 4); } },
+        onLevel: (r, loud) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore && loud) mainCore.heard(); } },
         onReady: () => setCore('idle', idleLabel()),
       });
       tapTries = 0; setCore('idle', idleLabel());
