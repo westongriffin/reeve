@@ -275,8 +275,7 @@
     };
     const text = (li, main, sub) => { const d = document.createElement('div'); d.textContent = main; if (sub) { const s = document.createElement('small'); s.textContent = sub; d.appendChild(s); } li.appendChild(d); };
     fill('mail-actions', data.emailActions || [], 'Nothing waiting on you.', (li, a) => {
-      text(li, a.label);
-      const b = document.createElement('button'); b.textContent = 'Do it';
+      const b = document.createElement('button'); b.textContent = a.label; b.className = 'act-full';
       b.addEventListener('click', () => { if (chatLive) return; b.disabled = true; send(`${a.command} When that is done, remove the matching line from ops/email-actions.md.`); });
       li.appendChild(b);
     });
