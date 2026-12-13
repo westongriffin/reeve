@@ -405,12 +405,12 @@
   // Speech queue: sentences are spoken as soon as they're written, while Reeve keeps working.
   let sq = [], sqBusy = false, chatLive = false;
   function stopSpeaking() { speakToken++; sq = []; sqBusy = false; try { if (currentSrc) currentSrc.stop(); } catch {} currentSrc = null; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {} }
-  function doneSpeaking() { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 500); }
+  function doneSpeaking() { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(() => { if (wake && !barged) wake.reset(); wakeResume(); }, 300); }
   const fetchTTS = (t) => { const ctx = ensurePlayCtx(); return fetch(API + '/api/tts', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ text: t }), cache: 'no-store', credentials: 'omit' })
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('tts'))))
     .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej))); };
   function say(text) {
-    if (!speakOn) return;
+    if (!speakOn || barged) return;
     const clean = cleanForSpeech(text); if (!clean) return;
     chunksFor(clean).forEach((t) => { const item = { t, p: null }; sq.push(item); });
     if (sq[0] && !sq[0].p) { sq[0].p = fetchTTS(sq[0].t); sq[0].p.catch(() => {}); }
@@ -431,6 +431,19 @@
     };
     requestAnimationFrame(tick);
   }
+  // Cutting in (Wes, 2026-12-12): while Reeve talks the mic stays open. Speech clearly louder than the
+  // leftover of Reeve's own voice, for about a third of a second, stops the reply.
+  let barged = false, echo = 0, over = 0, voiceAt = 0, levelAt = 0;
+  function watchForBargeIn(rms) {
+    const now = performance.now(), dt = Math.min(100, now - levelAt); levelAt = now;
+    if (convState !== 'speaking' || !currentSrc) { over = 0; return; }
+    if (now - voiceAt < 500) { echo = Math.max(echo * 0.95, rms); return; } // learn how much of Reeve the mic hears
+    if (rms > Math.max(0.035, echo * 2.2)) over += dt;
+    else { over = Math.max(0, over - dt / 2); echo = echo * 0.97 + rms * 0.03; }
+    if (over < 300) return;
+    barged = true; over = 0; stopSpeaking(); if (wake) wake.keepLast(700);
+    convState = chatLive ? 'thinking' : 'idle'; setCore('listening', 'Go on…');
+  }
   async function pump() {
     if (sqBusy) return;
     const item = sq.shift();
@@ -442,7 +455,7 @@
     try {
       const buf = await item.p; if (my !== speakToken) return;
       const ctx = ensurePlayCtx();
-      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; meter(ctx, src); src.onended = res; currentSrc = src; src.start(); });
+      await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; meter(ctx, src); voiceAt = performance.now(); over = 0; src.onended = res; currentSrc = src; src.start(); });
     } catch {
       if (my !== speakToken) return;
       await new Promise((res) => speakBrowser(item.t, res));
@@ -469,10 +482,10 @@
 
   async function send(message) {
     message = message.trim(); if (!message || chatLive) return;
-    primeSpeech(); stopSpeaking();
+    primeSpeech(); stopSpeaking(); barged = false;
     addMsg('user', markdown(message));
     if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
-    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause(); chatLive = true;
+    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; chatLive = true;
     const el = addMsg('reeve', '<span class="tool">Working…</span>');
     const toolLine = el.querySelector('.tool');
     let shown = '', spokenUpTo = 0, any = false;
@@ -567,7 +580,7 @@
     const out = held; dropHeld(); send(out);
   }
   function onWakeSegment(audio) {
-    if (chatLive || convState === 'speaking' || !$('lock').hidden) return;
+    if ((chatLive && !barged) || convState === 'speaking' || !$('lock').hidden) return;
     queued++; // queue, so words spoken while the last bit is still being transcribed aren't lost
     chain = chain.then(() => hearSegment(audio));
   }

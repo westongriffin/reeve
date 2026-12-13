@@ -180,6 +180,10 @@ window.ReeveRecorder = (() => {
     await new Promise((res, rej) => { const t = setTimeout(() => { if (!ready) { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((x) => x.stop()); try { ctx.close(); } catch {} rej(noAudio()); } else res(); }, 3000); const iv = setInterval(() => { if (ready) { clearTimeout(t); clearInterval(iv); res(); } }, 50); });
     return {
       talking() { return !paused && !!seg; },
+      // drop whatever is being captured (used so Reeve's own voice is never sent as Wes's words)
+      reset() { seg = null; pre = []; loudRun = 0; },
+      // keep only the newest part of the capture: where Wes started cutting in
+      keepLast(ms) { if (seg) { seg = seg.slice(-Math.ceil(ms / frameMs)); speechMs = minSpeechMs; quietRun = 0; } },
       pause() { paused = true; },
       resume() { paused = false; },
       stop() { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} },
