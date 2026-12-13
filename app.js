@@ -328,7 +328,6 @@
     message = message.trim(); if (!message || convState === 'thinking') return;
     primeSpeech();
     addMsg('user', markdown(message));
-    $('talk-input').value = '';
     if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
     convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause();
     const el = addMsg('reeve', '<span class="tool">Working…</span>');
@@ -361,34 +360,19 @@
     }
     if (!speakOn) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); }
   }
-  $('talk').addEventListener('submit', (e) => { e.preventDefault(); send($('talk-input').value); });
+  // Typing: tap the core to open a text box under it.
+  let activationTap = false;
+  const typeBox = $('talk'), typeInput = $('talk-input');
+  function openType() { typeBox.hidden = false; typeInput.focus(); }
+  function closeType() { if (!typeInput.value.trim()) typeBox.hidden = true; }
+  $('core-tap').addEventListener('click', () => { if (activationTap) { activationTap = false; return; } typeBox.hidden ? openType() : closeType(); });
+  $('core-tap').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openType(); } });
+  typeBox.addEventListener('submit', (e) => { e.preventDefault(); const v = typeInput.value; typeInput.value = ''; typeBox.hidden = true; typeInput.blur(); send(v); });
+  typeInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { typeInput.value = ''; typeBox.hidden = true; } });
   $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
-  $('speak-toggle').addEventListener('click', () => {
-    speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off');
-    $('speak-toggle').textContent = `Voice replies: ${speakOn ? 'On' : 'Off'}`; $('speak-toggle').setAttribute('aria-pressed', speakOn);
-    if (!speakOn && 'speechSynthesis' in window) speechSynthesis.cancel();
-  });
-  $('speak-toggle').textContent = `Voice replies: ${speakOn ? 'On' : 'Off'}`;
-
-  async function talkByVoice() {
-    if (convState === 'thinking' || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
-    primeSpeech(); if ('speechSynthesis' in window) speechSynthesis.cancel();
-    wakePause();
-    const btns = [$('talk-mic'), $('side-mic')]; btns.forEach((b) => b.classList.add('live-on'));
-    convState = 'listening'; setCore('listening', 'Starting mic');
-    try {
-      const out = await ReeveRecorder.record({ maxMs: 20000, silenceMs: 1600, onReady: () => setCore('listening', 'Listening'), onLevel: (r) => { waveLevel = Math.min(1, r * 10); if (mainCore) mainCore.setLevel(r * 8); } });
-      btns.forEach((b) => b.classList.remove('live-on')); waveLevel = 0;
-      if (!out.heard) { convState = 'idle'; setCore('idle', "Didn't hear anything"); wakeResume(); return; }
-      setCore('thinking', 'Transcribing');
-      const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio: out.audio }) });
-      convState = 'idle';
-      if (status !== 200 || !body.text) { setCore('idle', "Didn't catch that"); wakeResume(); return; }
-      send(body.text);
-    } catch (e) { btns.forEach((b) => b.classList.remove('live-on')); convState = 'idle'; setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked' : 'Tap the mic again'); addMsg('reeve', `<p>${esc(micError(e))}</p>`, 'err'); }
-  }
-  $('talk-mic').addEventListener('click', talkByVoice);
-  $('side-mic').addEventListener('click', talkByVoice);
+  function paintSpeak() { $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn); }
+  function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn && 'speechSynthesis' in window) speechSynthesis.cancel(); }
+  paintSpeak();
 
   // ---------- wake word: "Reeve" ----------
   const WAKE_KEY = 'reeve.wake';
@@ -435,7 +419,7 @@
         onLevel: (r) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore) mainCore.setLevel(r * 4); } },
         onReady: () => setCore('idle', idleLabel()),
       });
-      setCore('idle', idleLabel());
+      tapTries = 0; setCore('idle', idleLabel());
     } catch (e) {
       wake = null;
       if (e && e.name === 'NoAudioError') { armTapToWake(); }  // iPhone: audio may only start from a tap
@@ -444,28 +428,29 @@
     paintWake();
   }
   // iPhone/Safari: start wake listening on the first touch anywhere (Apple requires a tap to start audio).
-  let tapArmed = false;
+  let tapArmed = false, tapTries = 0;
   function armTapToWake() {
-    setCore('idle', 'Tap anywhere to listen for "Reeve"');
+    // After the first try the iPhone usually showed its microphone permission pop-up, which cancels the audio; one more tap fixes it.
+    setCore('idle', tapTries ? 'Tap once more to start listening' : 'Tap anywhere to listen for "Reeve"');
     if (tapArmed) return; tapArmed = true;
     const go = (ev) => {
-      if (ev.target.closest && ev.target.closest('#wake-btn')) return; // the Wake button handles itself
+      if (ev.target.closest && ev.target.closest('#nav-listen, .overlay, input, a')) return;
       document.removeEventListener('pointerdown', go, true); tapArmed = false;
-      if (wakeOn && !wake && !$('dash').hidden) startWake();
+      if (ev.target.closest && ev.target.closest('#core-tap')) activationTap = true; // don't also open the text box
+      if (wakeOn && !wake && !$('dash').hidden) { tapTries++; startWake(); }
     };
     document.addEventListener('pointerdown', go, true);
   }
   function stopWake() { if (wake) { wake.stop(); wake = null; } awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
   function paintWake() {
-    const on = !!wake;
-    $('wake-btn').setAttribute('aria-pressed', on); $('wake-btn').classList.toggle('on', on);
-    $('wake-btn').title = on ? 'Wake word on: say "Reeve"' : 'Wake word off';
-    $('wake-label').textContent = on ? 'Wake: On' : 'Wake: Off';
+    const sw = $('listen-switch');
+    sw.textContent = wakeOn ? (wake ? 'On' : 'Tap') : 'Off'; sw.classList.toggle('off', !wakeOn);
   }
-  $('wake-btn').addEventListener('click', () => {
-    if (wake) { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); stopWake(); }
+  function toggleListen() {
+    if (wakeOn) { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); stopWake(); setCore('idle', 'Listening paused'); }
     else { wakeOn = true; localStorage.setItem(WAKE_KEY, 'on'); startWake(); }
-  });
+    paintWake();
+  }
 
   // ---------- nav, search, reader ----------
   const closeMenu = () => { document.querySelector('.side').classList.remove('open'); $('scrim').hidden = true; };
@@ -475,6 +460,8 @@
     const b = e.target.closest('[data-nav]'); if (!b) return;
     const t = b.dataset.nav; closeMenu();
     if (t === 'voice') return openTrainer();
+    if (t === 'listen') return toggleListen();
+    if (t === 'speak') return toggleSpeak();
     if (t === 'new-convo') { await api('/api/chat/new', { method: 'POST', body: '{}' }).catch(() => {}); convo.innerHTML = ''; setCore('idle', 'New conversation'); return; }
     document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('on', x === b));
     const el = t === 'top' ? document.scrollingElement : $(t); (t === 'top' ? window.scrollTo({ top: 0, behavior: 'smooth' }) : el.scrollIntoView({ behavior: 'smooth', block: 'start' }));

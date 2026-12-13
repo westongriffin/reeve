@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=a36a73fcee">
+  <link rel="stylesheet" href="style.css?v=b334071b3a">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=8cacd24b2e" defer></script>
   <script src="core.js?v=31dda99f4e" defer></script>
-  <script src="app.js?v=bc8f37c2f9" defer></script>
+  <script src="app.js?v=3318e460c3" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -60,16 +60,15 @@
         <button data-nav="records-panel"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5"/></svg>Records<span class="badge" id="nav-records"></span></button>
         <button data-nav="decisions-panel"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg>Decisions</button>
         <button data-nav="new-convo"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5"/></svg>New conversation</button>
+        <button data-nav="listen" id="nav-listen"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening for "Reeve"<span class="switch" id="listen-switch">On</span></button>
+        <button data-nav="speak" id="nav-speak"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Voice replies<span class="switch" id="speak-switch">On</span></button>
         <button data-nav="voice"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Voice Training</button>
       </nav>
       <div class="side-voice panel">
         <h3>Voice status</h3>
         <div class="wave" id="side-wave" aria-hidden="true"></div>
         <p class="side-state" id="side-state">Standing by</p>
-        <button class="mic-big" id="side-mic" aria-label="Talk to Reeve">
-          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a1 1 0 1 1 2 0 7 7 0 0 1-6 6.92V21a1 1 0 1 1-2 0v-2.08A7 7 0 0 1 5 12a1 1 0 1 1 2 0 5 5 0 0 0 10 0Z"/></svg>
-        </button>
-        <small class="muted">Tap to speak</small>
+        <small class="muted">Say "Reeve," or tap the core to type</small>
       </div>
       <button class="side-lock" id="lock-btn">Lock Reeve</button>
     </aside>
@@ -82,7 +81,7 @@
         <div class="clock"><small id="clock-date"></small><b id="clock-time"></b></div>
         <div class="top-right">
           <label class="search hide-sm"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><input id="search" type="search" placeholder="Search loops and records" autocomplete="off"></label>
-          <button class="wake-btn" id="wake-btn" aria-pressed="false" title="Wake word off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg><span id="wake-label">Wake: Off</span></button>
+          <div class="chip-info hide-sm"><small id="w-place">Frisco, TX</small><b id="w-temp">—</b></div>
           <button class="icon-btn" id="refresh-btn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
           <button class="icon-btn show-sm" id="lock-btn-sm" aria-label="Lock"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
           <div class="operator hide-sm"><span><b>Wes Griffin</b><small>Principal</small></span><i>W</i></div>
@@ -96,7 +95,7 @@
         </section>
 
         <section class="core-stage" aria-label="Reeve core">
-          <div class="core-wrap">
+          <div class="core-wrap" id="core-tap" role="button" tabindex="0" aria-label="Tap to type to Reeve">
             <canvas id="core-canvas" aria-hidden="true"></canvas>
             <div class="core-label">
               <span class="core-name">REEVE</span>
@@ -105,6 +104,10 @@
             </div>
           </div>
           <div class="convo" id="convo" aria-live="polite"></div>
+          <form class="type-box" id="talk" autocomplete="off" hidden>
+            <input id="talk-input" placeholder="Type to Reeve…" aria-label="Message Reeve" maxlength="4000" enterkeyhint="send">
+            <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
+          </form>
         </section>
 
         <section class="panel p-feed">
@@ -169,23 +172,6 @@
       <footer class="foot" id="foot"></footer>
     </div>
 
-    <div class="dock">
-      <div class="dock-left hide-sm">
-        <div class="chip-info"><small>Location</small><b id="w-place">Frisco, TX</b></div>
-        <div class="chip-info"><small>Weather</small><b id="w-temp">—</b></div>
-        <div class="chip-info"><small>Link</small><b id="w-net">Secure</b></div>
-      </div>
-      <form class="talk" id="talk" autocomplete="off">
-        <button type="button" class="talk-mic" id="talk-mic" aria-label="Speak to Reeve">
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a1 1 0 1 1 2 0 7 7 0 0 1-6 6.92V21a1 1 0 1 1-2 0v-2.08A7 7 0 0 1 5 12a1 1 0 1 1 2 0 5 5 0 0 0 10 0Z"/></svg>
-        </button>
-        <input id="talk-input" placeholder="Talk to Reeve…" aria-label="Message Reeve" maxlength="4000">
-        <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
-      </form>
-      <div class="dock-right hide-sm">
-        <button class="ghost" id="speak-toggle" aria-pressed="true">Voice replies: On</button>
-      </div>
-    </div>
   </div>
 
   <div class="overlay" id="trainer" hidden role="dialog" aria-modal="true" aria-labelledby="trainer-title">
