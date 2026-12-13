@@ -267,7 +267,26 @@
   }
   const matches = (r) => !query || (plain(r.item) + ' ' + plain(r.next_action) + ' ' + plain(r.domain)).toLowerCase().includes(query);
 
+  function renderActions() {
+    const fill = (id, rows, empty, build) => {
+      const ul = $(id); ul.textContent = '';
+      if (!rows.length) { const li = document.createElement('li'); li.textContent = empty; ul.appendChild(li); return; }
+      rows.forEach((r) => { const li = document.createElement('li'); build(li, r); ul.appendChild(li); });
+    };
+    const text = (li, main, sub) => { const d = document.createElement('div'); d.textContent = main; if (sub) { const s = document.createElement('small'); s.textContent = sub; d.appendChild(s); } li.appendChild(d); };
+    fill('mail-actions', data.emailActions || [], 'Nothing waiting on you.', (li, a) => {
+      text(li, a.label);
+      const b = document.createElement('button'); b.textContent = 'Do it';
+      b.addEventListener('click', () => { if (chatLive) return; b.disabled = true; send(`${a.command} When that is done, remove the matching line from ops/email-actions.md.`); });
+      li.appendChild(b);
+    });
+    fill('next-up', data.next || [], 'Nothing in the next two weeks.', (li, e) => {
+      const when = new Date(`${e.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      text(li, e.title, `${when}${e.time === 'all day' ? '' : ', ' + e.time}`);
+    });
+  }
   function render() {
+    renderActions();
     const open = data.loops.filter(isOpen);
     const needs = open.filter(needsWes).sort((a, b) => dueInfo(a.due).rank - dueInfo(b.due).rank);
     const reeve = open.filter((r) => !/^wes\b/i.test(plain(r.owner)) && !isParked(r));

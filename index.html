@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=505871ce1f">
+  <link rel="stylesheet" href="style.css?v=25e79b29a1">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=c15c2283ba" defer></script>
-  <script src="core.js?v=ddaab086a0" defer></script>
-  <script src="app.js?v=460c0c82cb" defer></script>
+  <script src="core.js?v=389e699b3f" defer></script>
+  <script src="app.js?v=68405711ba" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -123,6 +123,16 @@
         <section class="panel p-timeline" id="timeline-panel">
           <div class="panel-head"><h3>Mission timeline</h3><span class="muted sm" id="timeline-note"></span></div>
           <ul class="timeline" id="timeline"></ul>
+        </section>
+
+        <section class="panel p-mail">
+          <div class="panel-head"><h3>Email actions</h3></div>
+          <ul class="acts" id="mail-actions"></ul>
+        </section>
+
+        <section class="panel p-next">
+          <div class="panel-head"><h3>Next up</h3></div>
+          <ul class="acts" id="next-up"></ul>
         </section>
 
         <section class="panel p-commands">

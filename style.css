@@ -104,7 +104,12 @@ svg path[fill="currentColor"] { stroke: none; }
 
 /* ---------- HUD grid ---------- */
 .hud { display: grid; gap: 14px; grid-template-columns: minmax(250px, 1fr) minmax(380px, 2.1fr) minmax(280px, 1.15fr);
-  grid-template-areas: "dom core feed" "brief core time" "cmd sys mem"; margin-bottom: 14px; }
+  grid-template-areas: "dom core feed" "brief core time" "mail mail next" "cmd sys mem"; margin-bottom: 14px; }
+.p-mail { grid-area: mail; } .p-next { grid-area: next; }
+.acts { list-style: none; margin: 0; padding: 0; }
+.acts li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.acts li small { display: block; color: var(--muted); font-size: 12px; }
+.acts button { flex: 0 0 auto; font: 600 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--cyan-2); background: rgba(53,211,255,.1); border: 1px solid rgba(53,211,255,.35); border-radius: 999px; padding: 8px 14px; cursor: pointer; }
 .p-domains { grid-area: dom; } .core-stage { grid-area: core; } .p-feed { grid-area: feed; }
 .p-briefing { grid-area: brief; } .p-timeline { grid-area: time; } .p-commands { grid-area: cmd; } .p-system { grid-area: sys; } .p-memory { grid-area: mem; }
 
@@ -287,7 +292,7 @@ svg path[fill="currentColor"] { stroke: none; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
-  .hud { grid-template-columns: minmax(240px, 1fr) minmax(360px, 1.8fr); grid-template-areas: "core core" "dom feed" "brief time" "cmd sys" "mem mem"; }
+  .hud { grid-template-columns: minmax(240px, 1fr) minmax(360px, 1.8fr); grid-template-areas: "core core" "mail next" "dom feed" "brief time" "cmd sys" "mem mem"; }
 }
 @media (max-width: 900px) {
   :root { --side: 0px; }
@@ -299,7 +304,7 @@ svg path[fill="currentColor"] { stroke: none; }
   .clock small { display: none; }
   .hide-sm { display: none !important; }
   .show-sm { display: grid !important; }
-  .hud { grid-template-columns: 1fr; grid-template-areas: "core" "feed" "brief" "time" "dom" "cmd" "sys" "mem"; }
+  .hud { grid-template-columns: 1fr; grid-template-areas: "core" "mail" "next" "feed" "brief" "time" "dom" "cmd" "sys" "mem"; }
   .core-stage { min-height: 430px; }
   .core-wrap { min-height: 300px; }
   .duo { grid-template-columns: 1fr; }
