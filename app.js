@@ -124,12 +124,19 @@
       if (wake && $('lock').hidden === false) { setTimeout(() => wake && wake.resume(), 250); if (lockVoiceOk) setMsg('Listening for your phrase…', true); }
     }
   }
+  // Resuming audio is asynchronous: give the browser a moment before deciding it's blocked.
+  async function audioAllowed() {
+    const ctx = ensurePlayCtx(); if (!ctx) return false;
+    if (ctx.state !== 'running') { try { await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 800))]); } catch {} }
+    return ctx.state === 'running';
+  }
   async function startLockFlow() {
     if ($('lock').hidden) return;
-    const ctx = ensurePlayCtx();
-    const audioOk = ctx && ctx.state === 'running';
+    const audioOk = await audioAllowed();
     let err = null;
     if (lockVoiceOk && !wake) err = await startWake({ fromLock: true });
+    // The mic permission pop-up can interrupt audio the first time; once it's answered, a retry usually works.
+    if (!wake && err && err.name === 'NoAudioError' && audioOk) err = await startWake({ fromLock: true });
     if (err && err.name !== 'NoAudioError') { lockVoiceOk = false; setMsg(micError(err)); }
     if (audioOk && (wake || !lockVoiceOk)) return playGreeting();
     armLockTap();
