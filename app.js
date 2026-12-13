@@ -311,22 +311,68 @@
     const vs = speechSynthesis.getVoices();
     return vs.find((v) => /Daniel/.test(v.name) && /en-GB/.test(v.lang)) || vs.find((v) => /en-GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
   }
-  function speak(text) {
-    if (!speakOn || !('speechSynthesis' in window)) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); return; }
-    const clean = text.replace(/[*_`#>|]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n+/g, '. ').slice(0, 1200);
+  // ---------- Reeve's voice: Fable (local Kokoro on the Mac mini), played via Web Audio ----------
+  // The AudioContext is created/resumed on the first tap or key press: iPhone only plays audio started by a gesture.
+  let playCtx = null, currentSrc = null, speakToken = 0;
+  function ensurePlayCtx() {
+    try { if (!playCtx) playCtx = new (window.AudioContext || window.webkitAudioContext)(); if (playCtx.state !== 'running') playCtx.resume().catch(() => {}); } catch {}
+    return playCtx;
+  }
+  ['pointerdown', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, ensurePlayCtx, { capture: true, passive: true }));
+  const cleanForSpeech = (t) => String(t).replace(/```[\s\S]*?```/g, ' ').replace(/[*_`#>|]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/https?:\/\/\S+/g, 'the link').replace(/\s*\n+\s*/g, '. ').replace(/\.\s*\./g, '.').trim().slice(0, 1500);
+  function chunksFor(text) {
+    const parts = text.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
+    const out = []; let cur = '';
+    for (const p of parts.map((x) => x.trim()).filter(Boolean)) {
+      if (cur && (cur + ' ' + p).length > 260) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p;
+      if (!out.length && cur.length >= 40) { out.push(cur); cur = ''; } // short first chunk = Reeve starts talking sooner
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  function stopSpeaking() { speakToken++; try { if (currentSrc) currentSrc.stop(); } catch {} currentSrc = null; try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch {} }
+  function doneSpeaking() { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 400); }
+  async function speak(text) {
+    if (!speakOn) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); return; }
+    stopSpeaking(); const my = speakToken;
+    const clean = cleanForSpeech(text); if (!clean) return doneSpeaking();
+    const ctx = ensurePlayCtx();
+    const fetchChunk = (t) => fetch(API + '/api/tts', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ text: t }), cache: 'no-store', credentials: 'omit' })
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('tts'))))
+      .then((b) => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej)));
+    convState = 'speaking'; setCore('speaking'); waveLevel = 0.5;
+    const chunks = chunksFor(clean);
+    try {
+      if (!ctx) throw new Error('no audio');
+      let next = fetchChunk(chunks[0]);
+      for (let i = 0; i < chunks.length; i++) {
+        const buf = await next; if (my !== speakToken) return;
+        next = i + 1 < chunks.length ? fetchChunk(chunks[i + 1]) : null; if (next) next.catch(() => {});
+        await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
+        if (my !== speakToken) return;
+      }
+      doneSpeaking();
+    } catch { if (my === speakToken) speakBrowser(clean); }
+  }
+  // Fallback if the speech service is down: the device's built-in voice.
+  function pickVoice() {
+    const vs = speechSynthesis.getVoices();
+    return vs.find((v) => /Daniel/.test(v.name) && /en-GB/.test(v.lang)) || vs.find((v) => /en-GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
+  }
+  function speakBrowser(clean) {
+    if (!('speechSynthesis' in window)) return doneSpeaking();
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(clean);
     const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
-    u.rate = 1.03; u.pitch = 0.95;
     u.onstart = () => { convState = 'speaking'; setCore('speaking'); waveLevel = 0.5; };
-    u.onend = u.onerror = () => { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 400); };
+    u.onend = u.onerror = doneSpeaking;
     speechSynthesis.speak(u);
   }
-  function primeSpeech() { try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); } } catch {} }
+  function primeSpeech() { ensurePlayCtx(); }
 
   async function send(message) {
     message = message.trim(); if (!message || convState === 'thinking') return;
-    primeSpeech();
+    primeSpeech(); stopSpeaking();
     addMsg('user', markdown(message));
     if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
     convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause();
@@ -371,7 +417,7 @@
   typeInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { typeInput.value = ''; typeBox.hidden = true; } });
   $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
   function paintSpeak() { $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn); }
-  function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn && 'speechSynthesis' in window) speechSynthesis.cancel(); }
+  function toggleSpeak() { speakOn = !speakOn; localStorage.setItem(SPEAK_KEY, speakOn ? 'on' : 'off'); paintSpeak(); if (!speakOn) { stopSpeaking(); doneSpeaking(); } }
   paintSpeak();
 
   // ---------- wake word: "Reeve" ----------
