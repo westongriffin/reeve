@@ -61,7 +61,7 @@ window.ReeveCore = (() => {
       const glow = cur.glow + voice * 0.9 + talk * outSm * 0.5;
       const col = (a) => `rgba(${cr},${cg},${cb},${a})`;
       const cx = w / 2, cy = h * (platform ? 0.46 : 0.5);
-      const base = Math.min(w, h) * (small ? 0.36 : 0.3);
+      const base = Math.min(w, h) * (small ? 0.36 : 0.24);
       const breathe = reduce ? 0 : talk * (0.03 * Math.sin(t * 0.09) + outSm * 0.11);
       const pulse = (state === 'listening' ? 1 + level * 0.18 : 1 + Math.sin(t * 0.03) * 0.012 * (1 - voice)) + breathe;
       const R = base * pulse;
