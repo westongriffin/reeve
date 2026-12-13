@@ -29,6 +29,23 @@ window.ReeveRecorder = (() => {
     if (onDevice && track) onDevice(track.label || (pick && pick.label) || 'microphone');
     return { ctx, stream };
   }
+  // Speech detector shared by record() and listen(). Background noise = 10th percentile of the last ~2 s of
+  // frame levels, so the quiet gaps between words keep it honest even if you start talking immediately.
+  function makeDetector(frameMs) {
+    const histMax = Math.max(10, Math.round(2000 / frameMs));
+    const hist = []; let peak = 0;
+    return {
+      push(rms) {
+        hist.push(rms); if (hist.length > histMax) hist.shift();
+        peak = Math.max(peak, rms);
+        const sorted = hist.slice().sort((a, b) => a - b);
+        const floor = Math.max(0.0015, sorted[Math.floor((sorted.length - 1) * 0.1)]);
+        return { loud: rms > Math.max(0.0045, floor * 2.2), floor };
+      },
+      get peak() { return peak; },
+      floor() { const s2 = hist.slice().sort((a, b) => a - b); return Math.max(0.0015, s2[Math.floor((s2.length - 1) * 0.1)] || 0); },
+    };
+  }
   const noAudio = () => Object.assign(new Error("The microphone didn't start."), { name: 'NoAudioError' });
   // Preferred mic order: the one Wes picked on this device, then the Maono PD200W (his desk mic),
   // then any Maono except the processed "AI Microphone", then the system default.
@@ -83,7 +100,7 @@ window.ReeveRecorder = (() => {
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const chunks = [];
     let t0 = null, speechStart = null, lastLoud = 0, loudRun = 0, heard = false, done = false;
-    const floorSamples = [];
+    const det = makeDetector((2048 / ctx.sampleRate) * 1000);
     return new Promise((resolve, reject) => {
       const watchdog = setTimeout(() => { if (t0 === null && !done) { done = true; cleanup(); reject(noAudio()); } }, 3000);
       const cleanup = () => { try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} };
@@ -95,6 +112,8 @@ window.ReeveRecorder = (() => {
         try { ctx.close(); } catch {}
         let len = 0; chunks.forEach((c) => (len += c.length));
         const all = new Float32Array(len); let o = 0; chunks.forEach((c) => { all.set(c, o); o += c.length; });
+        // Safety net: if we never flagged speech but there was clearly sound, send it and let the Mac mini decide.
+        if (!heard && det.peak > Math.max(0.01, det.floor() * 3)) heard = true;
         resolve({ heard, audio: heard ? toWavBase64(all, rate) : null });
       };
       proc.onaudioprocess = (e) => {
@@ -107,15 +126,13 @@ window.ReeveRecorder = (() => {
         const rms = Math.sqrt(sum / d.length);
         const frameMs = (d.length / ctx.sampleRate) * 1000;
         const age = now - t0;
-        if (age < 300) { if (onLevel) onLevel(rms, false); return; } // ignore the button tap
-        if (!heard && floorSamples.length < 8) floorSamples.push(rms);
-        const floor = Math.min(0.02, floorSamples.length ? floorSamples.slice().sort((a, b) => a - b)[Math.floor(floorSamples.length / 2)] : 0.005);
-        const loud = rms > Math.max(0.012, floor * 3);
+        if (age < 250) { if (onLevel) onLevel(rms, false); return; } // ignore the button tap
+        const { loud } = det.push(rms);
         if (onLevel) onLevel(rms, loud);
         if (loud) {
           loudRun += frameMs; lastLoud = now;
-          if (!heard && loudRun >= 150) { heard = true; speechStart = now - loudRun; }
-        } else if (!heard) { loudRun = 0; }
+          if (!heard && loudRun >= 120) { heard = true; speechStart = now - loudRun; }
+        } else if (!heard) { loudRun = Math.max(0, loudRun - frameMs); }
         if (heard && now - lastLoud > silenceMs && now - speechStart > minSpeechMs) finish();
         else if (age > maxMs) finish();
       };
@@ -130,7 +147,8 @@ window.ReeveRecorder = (() => {
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const rate = ctx.sampleRate, frameMs = (2048 / rate) * 1000, preFrames = Math.ceil(350 / frameMs);
-    let pre = [], seg = null, loudRun = 0, quietRun = 0, speechMs = 0, floor = 0.006, paused = false, stopped = false, ready = false;
+    let pre = [], seg = null, loudRun = 0, quietRun = 0, speechMs = 0, paused = false, stopped = false, ready = false;
+    const det = makeDetector(frameMs);
     proc.onaudioprocess = (e) => {
       if (stopped) return;
       if (!ready) { ready = true; if (onReady) onReady(); }
@@ -138,8 +156,7 @@ window.ReeveRecorder = (() => {
       let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
       const rms = Math.sqrt(sum / d.length);
       if (paused) { seg = null; pre = []; loudRun = 0; if (onLevel) onLevel(0, false); return; }
-      const loud = rms > Math.max(0.012, floor * 3);
-      if (!loud && !seg) floor = floor * 0.97 + Math.min(rms, 0.05) * 0.03;
+      const { loud } = det.push(rms);
       if (onLevel) onLevel(rms, loud);
       if (!seg) {
         pre.push(d); if (pre.length > preFrames) pre.shift();
@@ -167,7 +184,7 @@ window.ReeveRecorder = (() => {
       stop() { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} },
     };
   }
-  return { supported, record, listen, listInputs, preferredInput, choose };
+  return { supported, record, listen, listInputs, preferredInput, choose, _makeDetector: makeDetector };
 })();
 
 // Fills a <select> with this device's microphones and remembers the choice.
