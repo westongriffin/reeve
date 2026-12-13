@@ -54,7 +54,11 @@
     return { status: res.status, body };
   }
 
-  const micError = (e) => e && e.name === 'NotAllowedError' ? 'Microphone access is blocked. In Safari: tap "aA" in the address bar → Website Settings → Microphone → Allow.'
+  const isChrome = /Chrome\//.test(navigator.userAgent) && !/Edg\//.test(navigator.userAgent);
+  const micFix = isChrome ? 'In Chrome: click the icon left of the address → Microphone → Allow.'
+    : /iPhone|iPad/.test(navigator.userAgent) ? 'In Safari: tap "aA" in the address bar → Website Settings → Microphone → Allow.'
+    : 'In Safari: Safari menu → Settings for This Website → Microphone → Allow.';
+  const micError = (e) => e && e.name === 'NotAllowedError' ? `Microphone access is blocked. ${micFix}`
     : e && e.name === 'NoAudioError' ? "The microphone didn't start. Tap the mic again."
     : "Couldn't use the microphone.";
 
