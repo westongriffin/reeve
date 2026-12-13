@@ -107,7 +107,56 @@ window.ReeveRecorder = (() => {
       src.connect(proc); proc.connect(ctx.destination);
     });
   }
-  return { supported, record, listInputs, preferredInput, choose };
+  // Continuous listening for the wake word. Emits one WAV per stretch of speech (with ~350 ms pre-roll),
+  // ignores everything while paused, and adapts to room noise. Returns { stop, pause, resume }.
+  async function listen({ onSegment, onLevel, onReady, maxSegMs = 10000, endSilenceMs = 750, minSpeechMs = 280 } = {}) {
+    const base = { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true };
+    const pick = await preferredInput();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: pick ? { ...base, deviceId: { exact: pick.deviceId } } : base }); }
+    catch (e) { if (e && e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: base }); }
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx(); try { await ctx.resume(); } catch {}
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    const rate = ctx.sampleRate, frameMs = (2048 / rate) * 1000, preFrames = Math.ceil(350 / frameMs);
+    let pre = [], seg = null, loudRun = 0, quietRun = 0, speechMs = 0, floor = 0.006, paused = false, stopped = false, ready = false;
+    proc.onaudioprocess = (e) => {
+      if (stopped) return;
+      if (!ready) { ready = true; if (onReady) onReady(); }
+      const d = new Float32Array(e.inputBuffer.getChannelData(0));
+      let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+      const rms = Math.sqrt(sum / d.length);
+      if (paused) { seg = null; pre = []; loudRun = 0; if (onLevel) onLevel(0, false); return; }
+      const loud = rms > Math.max(0.012, floor * 3);
+      if (!loud && !seg) floor = floor * 0.97 + Math.min(rms, 0.05) * 0.03;
+      if (onLevel) onLevel(rms, loud);
+      if (!seg) {
+        pre.push(d); if (pre.length > preFrames) pre.shift();
+        loudRun = loud ? loudRun + frameMs : 0;
+        if (loudRun >= 110) { seg = pre.slice(); pre = []; speechMs = loudRun; quietRun = 0; }
+        return;
+      }
+      seg.push(d);
+      if (loud) { speechMs += frameMs; quietRun = 0; } else quietRun += frameMs;
+      const lenMs = seg.length * frameMs;
+      if (quietRun >= endSilenceMs || lenMs >= maxSegMs) {
+        const chunks = seg; seg = null; loudRun = 0;
+        if (speechMs >= minSpeechMs && onSegment) {
+          let len = 0; chunks.forEach((c) => (len += c.length));
+          const all = new Float32Array(len); let o = 0; chunks.forEach((c) => { all.set(c, o); o += c.length; });
+          onSegment(toWavBase64(all, rate));
+        }
+      }
+    };
+    src.connect(proc); proc.connect(ctx.destination);
+    return {
+      pause() { paused = true; },
+      resume() { paused = false; },
+      stop() { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} },
+    };
+  }
+  return { supported, record, listen, listInputs, preferredInput, choose };
 })();
 
 // Fills a <select> with this device's microphones and remembers the choice.

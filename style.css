@@ -313,3 +313,10 @@ svg path[fill="currentColor"] { stroke: none; }
 [data-a="home"] { --a: var(--a-home); } [data-a="vehicle"] { --a: var(--a-vehicle); } [data-a="chief"] { --a: var(--a-chief); } [data-a="other"] { --a: var(--a-other); }
 [data-t="career"] { --t: var(--a-career); } [data-t="academic"] { --t: var(--a-academic); } [data-t="health"] { --t: var(--a-health); }
 [data-t="home"] { --t: var(--a-home); } [data-t="vehicle"] { --t: var(--a-vehicle); } [data-t="chief"] { --t: var(--a-chief); } [data-t="other"] { --t: var(--a-other); }
+
+/* wake word switch */
+.wake-btn { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12.5px; letter-spacing: .04em; }
+.wake-btn svg { width: 16px; height: 16px; }
+.wake-btn.on { color: #eaf8ff; border-color: var(--cyan); background: rgba(53,211,255,.14); box-shadow: 0 0 16px rgba(53,211,255,.3); }
+.wake-btn.on svg { color: var(--cyan); animation: blink 2.4s infinite; }
+@media (max-width: 900px) { .wake-btn span { display: none; } .wake-btn { width: 38px; padding: 0; justify-content: center; } }

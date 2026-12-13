@@ -80,6 +80,7 @@
     setKeypad(true);
   }
   async function showLock() {
+    if (typeof stopWake === 'function' && wake) stopWake();
     $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; $('lock').hidden = false;
     if (!lockCore && window.ReeveCore) lockCore = ReeveCore.mount($('lock-canvas'), { points: 220, platform: false, small: true });
     pin = ''; paintDots(); setMsg('');
@@ -305,14 +306,14 @@
     return vs.find((v) => /Daniel/.test(v.name) && /en-GB/.test(v.lang)) || vs.find((v) => /en-GB/.test(v.lang)) || vs.find((v) => /^en/.test(v.lang)) || null;
   }
   function speak(text) {
-    if (!speakOn || !('speechSynthesis' in window)) { setCore('idle'); convState = 'idle'; return; }
+    if (!speakOn || !('speechSynthesis' in window)) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); return; }
     const clean = text.replace(/[*_`#>|]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\n+/g, '. ').slice(0, 1200);
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(clean);
     const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; }
     u.rate = 1.03; u.pitch = 0.95;
     u.onstart = () => { convState = 'speaking'; setCore('speaking'); waveLevel = 0.5; };
-    u.onend = u.onerror = () => { convState = 'idle'; setCore('idle'); waveLevel = 0; };
+    u.onend = u.onerror = () => { convState = 'idle'; setCore('idle', idleLabel()); waveLevel = 0; setTimeout(wakeResume, 400); };
     speechSynthesis.speak(u);
   }
   function primeSpeech() { try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); } } catch {} }
@@ -323,7 +324,7 @@
     addMsg('user', markdown(message));
     $('talk-input').value = '';
     if (!chatAvailable) { addMsg('reeve', "<p>My link to Claude Code isn't installed on the Mac mini yet, so I can't answer here. Ask me in a desktop session for now.</p>", 'err'); return; }
-    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2;
+    convState = 'thinking'; setCore('thinking'); waveLevel = 0.2; wakePause();
     const el = addMsg('reeve', '<span class="tool">Working…</span>');
     let text = [], toolLine = el.querySelector('.tool');
     try {
@@ -350,9 +351,9 @@
       loadDash(true).catch(() => {});
     } catch (e) {
       el.classList.add('err'); el.innerHTML = `<span class="who">Reeve</span><p>${esc(e.message || 'Something went wrong.')}</p>`;
-      convState = 'idle'; setCore('idle');
+      convState = 'idle'; setCore('idle', idleLabel()); wakeResume();
     }
-    if (!speakOn) { convState = 'idle'; setCore('idle'); }
+    if (!speakOn) { convState = 'idle'; setCore('idle', idleLabel()); wakeResume(); }
   }
   $('talk').addEventListener('submit', (e) => { e.preventDefault(); send($('talk-input').value); });
   $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
@@ -366,21 +367,86 @@
   async function talkByVoice() {
     if (convState === 'thinking' || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
     primeSpeech(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+    wakePause();
     const btns = [$('talk-mic'), $('side-mic')]; btns.forEach((b) => b.classList.add('live-on'));
     convState = 'listening'; setCore('listening', 'Starting mic');
     try {
       const out = await ReeveRecorder.record({ maxMs: 20000, silenceMs: 1600, onReady: () => setCore('listening', 'Listening'), onLevel: (r) => { waveLevel = Math.min(1, r * 10); if (mainCore) mainCore.setLevel(r * 8); } });
       btns.forEach((b) => b.classList.remove('live-on')); waveLevel = 0;
-      if (!out.heard) { convState = 'idle'; setCore('idle', "Didn't hear anything"); return; }
+      if (!out.heard) { convState = 'idle'; setCore('idle', "Didn't hear anything"); wakeResume(); return; }
       setCore('thinking', 'Transcribing');
       const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio: out.audio }) });
       convState = 'idle';
-      if (status !== 200 || !body.text) { setCore('idle', "Didn't catch that"); return; }
+      if (status !== 200 || !body.text) { setCore('idle', "Didn't catch that"); wakeResume(); return; }
       send(body.text);
     } catch (e) { btns.forEach((b) => b.classList.remove('live-on')); convState = 'idle'; setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked' : 'Mic unavailable'); }
   }
   $('talk-mic').addEventListener('click', talkByVoice);
   $('side-mic').addEventListener('click', talkByVoice);
+
+  // ---------- wake word: "Reeve" ----------
+  const WAKE_KEY = 'reeve.wake';
+  const WAKE = /^\W*(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:reeve|reeves|reave|reve|reev|rieve|reef|reed|reave's|reeve's)\b[\s,.!?:;-]*/i;
+  let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) === 'on', awaitingCmd = false, awaitTimer = null, wakeBusy = false;
+  const idleLabel = () => (wake ? 'Say "Reeve"' : 'Standing by');
+  function chime() {
+    try {
+      const C = window.AudioContext || window.webkitAudioContext; const a = new C();
+      [[880, 0], [1320, 0.11]].forEach(([f, t]) => { const o = a.createOscillator(), g = a.createGain(); o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, a.currentTime + t); g.gain.exponentialRampToValueAtTime(0.18, a.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + t + 0.18);
+        o.connect(g); g.connect(a.destination); o.start(a.currentTime + t); o.stop(a.currentTime + t + 0.2); });
+      setTimeout(() => a.close(), 600);
+    } catch {}
+  }
+  function wakePause() { if (wake) wake.pause(); }
+  function wakeResume() { if (wake && convState === 'idle') { wake.resume(); if (!awaitingCmd) setCore('idle', idleLabel()); } }
+  async function onWakeSegment(audio) {
+    if (wakeBusy || convState === 'thinking' || convState === 'speaking') return;
+    wakeBusy = true;
+    try {
+      const { status, body } = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ audio, prompt: "The assistant's name is Reeve. Transcript:" }) });
+      const text = status === 200 ? String(body.text || '').trim() : '';
+      if (!text) return;
+      if (awaitingCmd) {
+        clearTimeout(awaitTimer); awaitingCmd = false;
+        const cmd = text.replace(WAKE, '').trim() || text;
+        send(cmd); return;
+      }
+      const m = WAKE.exec(text);
+      if (!m) return;
+      const rest = text.slice(m[0].length).trim();
+      if (rest.split(/\s+/).filter((w) => /\w/.test(w)).length >= 2) { send(rest); return; }
+      awaitingCmd = true; wakePause(); chime(); setCore('listening', 'Yes, Wes?');
+      setTimeout(() => wake && wake.resume(), 350);
+      awaitTimer = setTimeout(() => { awaitingCmd = false; setCore('idle', idleLabel()); }, 9000);
+    } catch {} finally { wakeBusy = false; }
+  }
+  async function startWake() {
+    if (wake || !window.ReeveRecorder || !ReeveRecorder.supported()) return;
+    try {
+      wake = await ReeveRecorder.listen({
+        onSegment: onWakeSegment,
+        onLevel: (r) => { if (convState === 'idle') { waveLevel = Math.min(1, r * 6); if (mainCore) mainCore.setLevel(r * 4); } },
+        onReady: () => setCore('idle', idleLabel()),
+      });
+      setCore('idle', idleLabel());
+    } catch (e) {
+      wake = null; wakeOn = false; localStorage.setItem(WAKE_KEY, 'off');
+      setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked for wake word' : 'Wake word unavailable');
+    }
+    paintWake();
+  }
+  function stopWake() { if (wake) { wake.stop(); wake = null; } awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
+  function paintWake() {
+    const on = !!wake;
+    $('wake-btn').setAttribute('aria-pressed', on); $('wake-btn').classList.toggle('on', on);
+    $('wake-btn').title = on ? 'Wake word on: say "Reeve"' : 'Wake word off';
+    $('wake-label').textContent = on ? 'Wake: On' : 'Wake: Off';
+  }
+  $('wake-btn').addEventListener('click', () => {
+    if (wake) { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); stopWake(); }
+    else { wakeOn = true; localStorage.setItem(WAKE_KEY, 'on'); startWake(); }
+  });
 
   // ---------- nav, search, reader ----------
   $('nav').addEventListener('click', async (e) => {
@@ -443,6 +509,7 @@
     setCore('idle');
     requestAnimationFrame(drawConstellation);
     tickClock(); loadSystem(); loadWeather(); loadHistory();
+    paintWake(); if (wakeOn) startWake();
     timers.forEach(clearInterval);
     timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
