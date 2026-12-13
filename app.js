@@ -152,7 +152,7 @@
   });
 
   // ---------- dashboard data ----------
-  const AREAS = { career: 'Career', academic: 'Academic', health: 'Health', home: 'Home', vehicle: 'Vehicle', chief: 'Chief of Staff' };
+  const AREAS = { career: 'Career', academic: 'Academic', health: 'Health', home: 'Home', vehicle: 'Vehicle', chief: 'Reeve' };
   const ICONS = {
     career: '<path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/>',
     academic: '<path d="M3 9l9-4 9 4-9 4zM7 11v5c3 2 7 2 10 0v-5"/>',
