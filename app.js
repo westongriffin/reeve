@@ -54,6 +54,12 @@
     return { status: res.status, body };
   }
 
+  const micError = (e) => e && e.name === 'NotAllowedError' ? 'Microphone access is blocked. In Safari: tap "aA" in the address bar → Website Settings → Microphone → Allow.'
+    : e && e.name === 'NoAudioError' ? "The microphone didn't start. Tap the mic again."
+    : "Couldn't use the microphone.";
+
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) document.documentElement.classList.add('ios');
+
   // ---------- cores ----------
   let lockCore = null, mainCore = null;
   const setCore = (s, label) => {
@@ -128,7 +134,7 @@
       if (!out.heard) { setMsg("I didn't hear anything. Try again."); if (lockCore) lockCore.setState('idle'); return; }
       setMsg('Checking your voice…', true); if (lockCore) lockCore.setState('thinking');
       await submit('voice', [out.audio]);
-    } catch (e) { btn.classList.remove('listening'); if (lockCore) lockCore.setState('idle'); setMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone."); }
+    } catch (e) { btn.classList.remove('listening'); if (lockCore) lockCore.setState('idle'); setMsg(micError(e)); }
   }
   function listenText() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return;
@@ -379,7 +385,7 @@
       convState = 'idle';
       if (status !== 200 || !body.text) { setCore('idle', "Didn't catch that"); wakeResume(); return; }
       send(body.text);
-    } catch (e) { btns.forEach((b) => b.classList.remove('live-on')); convState = 'idle'; setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked' : 'Mic unavailable'); }
+    } catch (e) { btns.forEach((b) => b.classList.remove('live-on')); convState = 'idle'; setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked' : 'Tap the mic again'); addMsg('reeve', `<p>${esc(micError(e))}</p>`, 'err'); }
   }
   $('talk-mic').addEventListener('click', talkByVoice);
   $('side-mic').addEventListener('click', talkByVoice);
@@ -431,8 +437,9 @@
       });
       setCore('idle', idleLabel());
     } catch (e) {
-      wake = null; wakeOn = false; localStorage.setItem(WAKE_KEY, 'off');
-      setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked for wake word' : 'Wake word unavailable');
+      wake = null;
+      if (e && e.name === 'NoAudioError') { setCore('idle', 'Tap Wake to start listening'); }  // iPhone: needs a tap each visit
+      else { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked for wake word' : 'Wake word unavailable'); }
     }
     paintWake();
   }
@@ -449,9 +456,12 @@
   });
 
   // ---------- nav, search, reader ----------
+  const closeMenu = () => { document.querySelector('.side').classList.remove('open'); $('scrim').hidden = true; };
+  $('menu-btn').addEventListener('click', () => { document.querySelector('.side').classList.add('open'); $('scrim').hidden = false; });
+  $('scrim').addEventListener('click', closeMenu);
   $('nav').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-nav]'); if (!b) return;
-    const t = b.dataset.nav;
+    const t = b.dataset.nav; closeMenu();
     if (t === 'voice') return openTrainer();
     if (t === 'new-convo') { await api('/api/chat/new', { method: 'POST', body: '{}' }).catch(() => {}); convo.innerHTML = ''; setCore('idle', 'New conversation'); return; }
     document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('on', x === b));
@@ -489,7 +499,7 @@
       const { status, body } = await api(path, { method: 'POST', body: JSON.stringify({ audio: out.audio }) });
       if (status !== 200) { tMsg((body && body.message) || 'That did not work. Try again.', 'bad'); return; }
       onOk(body);
-    } catch (e) { if (e && e.message !== 'unauthorized') tMsg(e && e.name === 'NotAllowedError' ? 'Microphone access was blocked.' : "Couldn't use the microphone.", 'bad'); }
+    } catch (e) { if (e && e.message !== 'unauthorized') tMsg(micError(e), 'bad'); }
     finally { tBusy = false; $('t-rec').disabled = $('t-test').disabled = false; }
   }
   $('t-rec').addEventListener('click', () => tRun('/api/voice/sample', (b) => tMsg(`Saved. ${b.deviceSamples} ${b.deviceSamples === 1 ? 'sample' : 'samples'} from your ${b.device}${b.deviceSamples < 3 ? '. A couple more helps.' : '. Try "Test my voice."'}`, 'good')));

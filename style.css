@@ -320,3 +320,21 @@ svg path[fill="currentColor"] { stroke: none; }
 .wake-btn.on { color: #eaf8ff; border-color: var(--cyan); background: rgba(53,211,255,.14); box-shadow: 0 0 16px rgba(53,211,255,.3); }
 .wake-btn.on svg { color: var(--cyan); animation: blink 2.4s infinite; }
 @media (max-width: 900px) { .wake-btn span { display: none; } .wake-btn { width: 38px; padding: 0; justify-content: center; } }
+
+/* phone menu drawer */
+.scrim { position: fixed; inset: 0; z-index: 29; background: rgba(2,6,12,.6); }
+@media (max-width: 900px) {
+  .topbar { grid-template-columns: auto auto 1fr auto; }
+  .topbar .clock { justify-self: center; }
+  .side.open { display: flex; position: fixed; z-index: 30; left: 0; top: 0; width: 270px; max-width: 85vw; box-shadow: 0 0 40px rgba(0,0,0,.6); padding-top: max(18px, env(safe-area-inset-top)); }
+}
+
+@media (max-width: 900px) {
+  #refresh-btn { display: none; }
+  .status-pill { padding: 7px 10px; gap: 6px; }
+  .status-pill b { font-size: 10.5px; }
+  .clock b { font-size: 18px; }
+  .top-right { gap: 6px; }
+}
+@media (max-width: 400px) { .status-pill b { display: none; } }
+.ios .t-label, .ios .t-sel { display: none; }

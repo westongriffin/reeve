@@ -9,6 +9,27 @@ window.ReeveRecorder = (() => {
   const TARGET = 16000;
   const supported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext));
   const PREF_KEY = 'reeve.mic';
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // Open the mic. The AudioContext is created and resumed BEFORE any await, so it happens inside the
+  // user's tap: iOS Safari leaves it suspended (silent) otherwise. iPhone uses its built-in mic as-is;
+  // picking devices there re-opens the mic, which iOS handles badly.
+  async function openMic(base, onDevice) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const resumed = ctx.resume ? ctx.resume().catch(() => {}) : Promise.resolve();
+    let stream, pick = null;
+    try {
+      if (!isIOS) pick = await preferredInput();
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: pick ? { ...base, deviceId: { exact: pick.deviceId } } : base }); }
+      catch (e) { if (e && e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    } catch (e) { try { ctx.close(); } catch {} throw e; }
+    await resumed;
+    if (ctx.state !== 'running') { try { await ctx.resume(); } catch {} }
+    const track = stream.getAudioTracks()[0];
+    if (onDevice && track) onDevice(track.label || (pick && pick.label) || 'microphone');
+    return { ctx, stream };
+  }
+  const noAudio = () => Object.assign(new Error("The microphone didn't start."), { name: 'NoAudioError' });
   // Preferred mic order: the one Wes picked on this device, then the Maono PD200W (his desk mic),
   // then any Maono except the processed "AI Microphone", then the system default.
   async function listInputs() {
@@ -57,23 +78,17 @@ window.ReeveRecorder = (() => {
 
   async function record({ maxMs = 9000, silenceMs = 1500, minSpeechMs = 1000, onLevel, onReady, onDevice } = {}) {
     const base = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true };
-    const pick = await preferredInput();
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: pick ? { ...base, deviceId: { exact: pick.deviceId } } : base }); }
-    catch (e) { if (e && e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: base }); }
-    const track = stream.getAudioTracks()[0];
-    if (onDevice && track) onDevice(track.label || (pick && pick.label) || 'default microphone');
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Ctx();
-    try { await ctx.resume(); } catch {}
+    const { ctx, stream } = await openMic(base, onDevice);
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const chunks = [];
     let t0 = null, speechStart = null, lastLoud = 0, loudRun = 0, heard = false, done = false;
     const floorSamples = [];
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      const watchdog = setTimeout(() => { if (t0 === null && !done) { done = true; cleanup(); reject(noAudio()); } }, 3000);
+      const cleanup = () => { try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); try { ctx.close(); } catch {} };
       const finish = () => {
-        if (done) return; done = true;
+        if (done) return; done = true; clearTimeout(watchdog);
         try { proc.disconnect(); src.disconnect(); } catch {}
         stream.getTracks().forEach((t) => t.stop());
         const rate = ctx.sampleRate;
@@ -111,12 +126,7 @@ window.ReeveRecorder = (() => {
   // ignores everything while paused, and adapts to room noise. Returns { stop, pause, resume }.
   async function listen({ onSegment, onLevel, onReady, maxSegMs = 10000, endSilenceMs = 750, minSpeechMs = 280 } = {}) {
     const base = { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true };
-    const pick = await preferredInput();
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: pick ? { ...base, deviceId: { exact: pick.deviceId } } : base }); }
-    catch (e) { if (e && e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia({ audio: base }); }
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    const ctx = new Ctx(); try { await ctx.resume(); } catch {}
+    const { ctx, stream } = await openMic(base);
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(2048, 1, 1);
     const rate = ctx.sampleRate, frameMs = (2048 / rate) * 1000, preFrames = Math.ceil(350 / frameMs);
@@ -150,6 +160,7 @@ window.ReeveRecorder = (() => {
       }
     };
     src.connect(proc); proc.connect(ctx.destination);
+    await new Promise((res, rej) => { const t = setTimeout(() => { if (!ready) { stopped = true; try { proc.disconnect(); src.disconnect(); } catch {} stream.getTracks().forEach((x) => x.stop()); try { ctx.close(); } catch {} rej(noAudio()); } else res(); }, 3000); const iv = setInterval(() => { if (ready) { clearTimeout(t); clearInterval(iv); res(); } }, 50); });
     return {
       pause() { paused = true; },
       resume() { paused = false; },
