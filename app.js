@@ -393,7 +393,7 @@
   // ---------- wake word: "Reeve" ----------
   const WAKE_KEY = 'reeve.wake';
   const WAKE = /^\W*(?:(?:hey|hi|okay|ok|yo)[\s,]+)?(?:reeve|reeves|reave|reve|reev|rieve|reef|reed|reave's|reeve's)\b[\s,.!?:;-]*/i;
-  let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) === 'on', awaitingCmd = false, awaitTimer = null, wakeBusy = false;
+  let wake = null, wakeOn = localStorage.getItem(WAKE_KEY) !== 'off', awaitingCmd = false, awaitTimer = null, wakeBusy = false;
   const idleLabel = () => (wake ? 'Say "Reeve"' : 'Standing by');
   function chime() {
     try {
@@ -438,10 +438,22 @@
       setCore('idle', idleLabel());
     } catch (e) {
       wake = null;
-      if (e && e.name === 'NoAudioError') { setCore('idle', 'Tap Wake to start listening'); }  // iPhone: needs a tap each visit
+      if (e && e.name === 'NoAudioError') { armTapToWake(); }  // iPhone: audio may only start from a tap
       else { wakeOn = false; localStorage.setItem(WAKE_KEY, 'off'); setCore('idle', e && e.name === 'NotAllowedError' ? 'Mic blocked for wake word' : 'Wake word unavailable'); }
     }
     paintWake();
+  }
+  // iPhone/Safari: start wake listening on the first touch anywhere (Apple requires a tap to start audio).
+  let tapArmed = false;
+  function armTapToWake() {
+    setCore('idle', 'Tap anywhere to listen for "Reeve"');
+    if (tapArmed) return; tapArmed = true;
+    const go = (ev) => {
+      if (ev.target.closest && ev.target.closest('#wake-btn')) return; // the Wake button handles itself
+      document.removeEventListener('pointerdown', go, true); tapArmed = false;
+      if (wakeOn && !wake && !$('dash').hidden) startWake();
+    };
+    document.addEventListener('pointerdown', go, true);
   }
   function stopWake() { if (wake) { wake.stop(); wake = null; } awaitingCmd = false; clearTimeout(awaitTimer); paintWake(); if (convState === 'idle') setCore('idle'); }
   function paintWake() {
@@ -519,7 +531,7 @@
     setCore('idle');
     requestAnimationFrame(drawConstellation);
     tickClock(); loadSystem(); loadWeather(); loadHistory();
-    paintWake(); if (wakeOn) startWake();
+    paintWake(); if (wakeOn) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
     timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
