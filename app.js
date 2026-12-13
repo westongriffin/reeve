@@ -94,12 +94,13 @@
     $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; $('lock').hidden = false;
     if (!lockCore && window.ReeveCore) lockCore = ReeveCore.mount($('lock-canvas'), { points: 220, platform: false, small: true });
     pin = ''; paintDots(); setMsg('');
+    if (!greeted) audioAllowed().then((ok) => { if (ok) playGreeting(); }); // welcome right away, while the mic starts
     try {
       const { body } = await api('/api/status');
       if (!body.setUp) { setKeypad(false); setMsg('Reeve is not set up yet. Open the setup page on the Mac mini.'); return; }
       voiceMode = body.voice && window.ReeveRecorder && ReeveRecorder.supported() ? 'print' : (body.phrase && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) ? 'text' : null;
       $('voice-btn').hidden = !voiceMode; $('voice-spacer').hidden = !!voiceMode;
-      $('lock-sub').textContent = voiceMode ? 'Enter your PIN or speak your phrase' : 'Enter your PIN';
+      if (!greetText) $('lock-sub').textContent = voiceMode ? 'Say your phrase or enter your PIN' : 'Enter your PIN';
       applyLockState(body);
       if (!body.locked && body.voiceLockedUntil) setMsg(`Voice is paused for ${fmtWait(body.voiceLockedUntil - Date.now())}. Use your PIN.`, true);
       lockVoiceOk = voiceMode === 'print' && !body.hard && !body.voiceLockedUntil;
@@ -110,13 +111,15 @@
   // ---------- lock screen: greet in Fable's voice, then listen for the phrase (Wes, 2026-12-12) ----------
   // Browsers allow sound and audio processing only after a tap unless the site is allowed to autoplay,
   // so: try right away (the mic permission pop-up appears on load); if audio is blocked, the first tap anywhere starts it.
-  let greeted = false, lockVoiceOk = false, lockTapArmed = false;
+  let greeted = false, lockVoiceOk = false, lockTapArmed = false, greetingPlaying = false, greetText = '';
+  const greetFetch = () => fetch(API + '/api/greeting', { cache: 'no-store', credentials: 'omit' });
+  let greetPrefetch = token() ? null : greetFetch(); // start downloading the welcome the moment the page opens
   async function playGreeting() {
-    if (greeted || $('lock').hidden) return; greeted = true;
+    if (greeted || $('lock').hidden) return; greeted = true; greetingPlaying = true;
     try {
-      const r = await fetch(API + '/api/greeting', { cache: 'no-store', credentials: 'omit' });
+      const r = await (greetPrefetch || greetFetch()); greetPrefetch = null;
       const text = decodeURIComponent(r.headers.get('X-Greeting') || '');
-      if (text) $('lock-sub').textContent = text;
+      if (text) { greetText = text; $('lock-sub').textContent = text; }
       if (!r.ok || !/audio/.test(r.headers.get('Content-Type') || '') || !speakOn) return;
       const ctx = ensurePlayCtx(); const buf = await new Promise(async (res, rej) => ctx.decodeAudioData(await r.arrayBuffer(), res, rej));
       if ($('lock').hidden) return;
@@ -124,6 +127,7 @@
       if (lockCore) lockCore.setState('speaking');
       await new Promise((res) => { const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = res; currentSrc = src; src.start(); });
     } catch {} finally {
+      greetingPlaying = false;
       if (lockCore) lockCore.setState('idle');
       if (wake && $('lock').hidden === false) { setTimeout(() => wake && wake.resume(), 250); if (lockVoiceOk) setMsg('Listening for your phrase…', true); }
     }
@@ -137,13 +141,15 @@
   async function startLockFlow() {
     if ($('lock').hidden) return;
     const audioOk = await audioAllowed();
+    if (audioOk) playGreeting(); // no-op if it already started
     let err = null;
     if (lockVoiceOk && !wake) err = await startWake({ fromLock: true });
     // The mic permission pop-up can interrupt audio the first time; once it's answered, a retry usually works.
     if (!wake && err && err.name === 'NoAudioError' && audioOk) err = await startWake({ fromLock: true });
     if (err && err.name !== 'NoAudioError') { lockVoiceOk = false; setMsg(micError(err)); }
-    if (audioOk && (wake || !lockVoiceOk)) return playGreeting();
-    armLockTap();
+    if (wake && greetingPlaying) wake.pause(); // don't listen to Reeve's own welcome
+    else if (wake && lockVoiceOk && !$('lock').hidden) setMsg('Listening for your phrase…', true);
+    if (!audioOk || (lockVoiceOk && !wake)) armLockTap();
   }
   function armLockTap() {
     if (lockTapArmed || $('lock').hidden) return; lockTapArmed = true;
