@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=3e16f466ee">
+  <link rel="stylesheet" href="style.css?v=4e31106e95">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=c15c2283ba" defer></script>
   <script src="core.js?v=389e699b3f" defer></script>
-  <script src="app.js?v=6bdc837fc2" defer></script>
+  <script src="app.js?v=5d8e3e6bd2" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -123,6 +123,9 @@
 
         <section class="panel p-finance" id="finance-panel">
           <div class="panel-head"><h3>Finance</h3><span class="fin-head"><span class="muted sm" id="fin-updated"></span><button type="button" class="link" id="fin-refresh">Refresh prices</button></span></div>
+          <p class="fin-checked" id="fin-checked" role="status" aria-live="polite"></p>
+          <div id="finance-top"></div>
+          <div class="fin-chart" id="fin-chart" hidden></div>
           <div id="finance"></div>
         </section>
 
@@ -203,6 +206,17 @@
           <button class="primary" id="t-rec">Record a sample</button>
           <button class="ghost" id="t-test">Test my voice</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="stock" hidden role="dialog" aria-modal="true" aria-labelledby="stock-title">
+    <div class="overlay-card">
+      <div class="overlay-head"><span id="stock-title"></span><button class="ghost" id="stock-close">Close</button></div>
+      <div class="stock-body">
+        <div id="stock-top"></div>
+        <div class="fin-chart" id="stock-chart"></div>
+        <div id="stock-info"></div>
       </div>
     </div>
   </div>

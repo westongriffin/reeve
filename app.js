@@ -93,7 +93,7 @@
   }
   async function showLock() {
     if (typeof dropHeld === 'function') dropHeld();
-    $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; $('lock').hidden = false;
+    $('dash').hidden = true; $('reader').hidden = true; $('trainer').hidden = true; closeStock(); $('lock').hidden = false;
     if (!lockCore && window.ReeveCore) lockCore = ReeveCore.mount($('lock-canvas'), { points: 220, platform: false, small: true });
     pin = ''; paintDots(); setMsg('');
     if (!greeted) audioAllowed().then((ok) => { if (ok) playGreeting(); }); // welcome right away, while the mic starts
@@ -228,7 +228,7 @@
   $('keypad').addEventListener('click', (e) => { const b = e.target.closest('button[data-k]'); if (b) press(b.dataset.k); });
   document.addEventListener('keydown', (e) => {
     if (!$('lock').hidden) { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); return; }
-    if (e.key === 'Escape') { $('reader').hidden = true; if (!tBusy) $('trainer').hidden = true; }
+    if (e.key === 'Escape') { closeStock(); $('reader').hidden = true; if (!tBusy) $('trainer').hidden = true; }
   });
 
   // ---------- dashboard data ----------
@@ -381,43 +381,117 @@
   const usd = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(n) < 1 ? 5 : 2 });
   const dir = (s) => (/^\s*[-\u2212]/.test(s) ? 'down' : /[1-9]/.test(s) ? 'up' : '');
   const clock = (t) => { const d = new Date(t), today = d.toDateString() === new Date().toDateString(); return d.toLocaleString('en-US', { timeZone: 'America/Chicago', ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }) + ' CT'; };
-  const MARKET = { open: 'Market open', pre: 'Pre-market', after: 'After hours', closed: 'Market closed' };
+  const MARKET = { open: 'Market open', pre: 'Pre-market', after: 'After hours', overnight: 'Overnight session', closed: 'Market closed' };
+  const cents = (n) => (n >= 0.01 ? n.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : usd(n)); // tiny coin moves keep their decimals
+  const signed = (n) => (n < 0 ? '-' : '+') + cents(Math.abs(n)), pctOf = (n) => `${n < 0 ? '-' : '+'}${Math.abs(n).toFixed(2)}%`;
+  const moved = (n, p) => `${signed(n)}${p != null ? ` (${pctOf(p)})` : ''}`;
+  const secs = (t) => new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' CT';
+  // Which session a price is from. "last" = that session is over and the feed has nothing newer.
+  function sessionLabel(q) {
+    if (q.session === 'always') return `24/7 · ${clock(q.time)}`;
+    if (q.session === 'overnight') return 'overnight';
+    const current = { open: 'regular', pre: 'pre', after: 'after' }[q.market] === q.session;
+    const name = { regular: current ? 'regular' : 'regular close', pre: 'pre-market', after: 'after-hours' }[q.session];
+    return `${current || q.session === 'regular' ? '' : 'last '}${name} · ${clock(q.time)}`;
+  }
+
+  // Line chart (SVG). Drag or hover to read a point.
+  const RANGE_NAMES = { '1d': ['1D', 'today'], '1w': ['1W', 'past week'], '1m': ['1M', 'past month'], '3m': ['3M', 'past 3 months'], '1y': ['1Y', 'past year'] };
+  function drawChart(el, d, onRange, note) {
+    const pts = d.points || [], tabs = Object.entries(RANGE_NAMES).map(([k, [n]]) => `<button type="button" data-range="${k}" aria-pressed="${k === d.range}">${n}</button>`).join('');
+    if (pts.length < 2) el.innerHTML = `<p class="empty">No chart available right now.</p><div class="fin-ranges">${tabs}</div>`;
+    else {
+      const W = 1000, H = 220, vals = pts.map((p) => p.v).concat(d.base > 0 ? [d.base] : []), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo || hi * 0.01 || 1) * 0.06;
+      const x = (i) => (i / (pts.length - 1)) * W, y = (v) => H - ((v - lo + pad) / (hi - lo + 2 * pad)) * H;
+      const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join(''), c = d.change < 0 ? 'down' : 'up';
+      const read = (p) => `${usd(p.v)} · ${p.live ? 'now' : d.range === '1d' || d.range === '1w' ? clock(p.t) : new Date(p.t).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' })}`;
+      const rest = d.change != null ? `<span class="${c}">${esc(moved(d.change, d.changePct))}</span> ${RANGE_NAMES[d.range][1]}` : '';
+      el.innerHTML = `<p class="fin-read">${rest}</p><svg class="${c}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(d.label)}, ${RANGE_NAMES[d.range][1]}">
+        ${d.base > 0 ? `<line class="base" x1="0" x2="${W}" y1="${y(d.base)}" y2="${y(d.base)}"/>` : ''}<path d="${line}"/><line class="cursor" x1="0" x2="0" y1="0" y2="${H}" visibility="hidden"/></svg>
+        <div class="fin-ranges">${tabs}</div>${note ? `<p class="fin-note">${note}</p>` : ''}`;
+      const svg = el.querySelector('svg'), cur = el.querySelector('.cursor'), out = el.querySelector('.fin-read');
+      const at = (e) => { const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(pts.length - 1, Math.round(((e.clientX - r.left) / r.width) * (pts.length - 1)))); cur.setAttribute('x1', x(i)); cur.setAttribute('x2', x(i)); cur.setAttribute('visibility', 'visible'); out.textContent = read(pts[i]); el.dataset.reading = '1'; };
+      const off = () => { cur.setAttribute('visibility', 'hidden'); out.innerHTML = rest; delete el.dataset.reading; };
+      svg.addEventListener('pointerdown', at); svg.addEventListener('pointermove', at); svg.addEventListener('pointerleave', off); svg.addEventListener('pointercancel', off); svg.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') off(); });
+    }
+    el.hidden = false;
+    el.querySelectorAll('[data-range]').forEach((b) => b.addEventListener('click', () => onRange(b.dataset.range)));
+  }
+
+  const FEED_NOTE = 'Yahoo Finance (unofficial), may be delayed';
   function renderFinance(f) {
     $('fin-updated').textContent = f.updated ? `Last Robinhood read: ${f.updated}` : '';
-    const note = '<p class="fin-note">Share counts update when Wes asks Claude in chat.</p>';
-    if (f.state === 'lapsed') { $('finance').innerHTML = `<p class="empty">${esc(f.status)}</p>${note}`; return; }
-    if (f.state !== 'ok') { $('finance').innerHTML = `<p class="empty">No read yet. Ask Claude for a Robinhood read.</p>${note}`; return; }
-    const tile = (k, v, c, from) => `<div><dt>${k}</dt><dd class="${c}">${esc(v || '\u2014')}</dd><small>${from}</small></div>`;
-    const signed = (n) => (n < 0 ? '-' : '+') + usd(Math.abs(n)), pctOf = (n) => `${n < 0 ? '-' : '+'}${Math.abs(n).toFixed(2)}%`;
-    const s = f.summary, e = f.est, stocks = f.positions.filter((p) => p.live && p.live.market !== 'always');
-    const any = f.positions.some((p) => p.live);
-    const newest = stocks.length ? stocks.reduce((a, b) => (b.live.time > a.live.time ? b : a)).live : null;
+    const note = '<p class="fin-note">Share counts update when Wes asks Claude in chat.</p>', top = $('finance-top');
+    if (f.state !== 'ok') {
+      top.innerHTML = ''; $('fin-chart').hidden = true; $('fin-checked').textContent = '';
+      $('finance').innerHTML = `<p class="empty">${f.state === 'lapsed' ? esc(f.status) : 'No read yet. Ask Claude for a Robinhood read.'}</p>${note}`; return;
+    }
+    const tile = (k, v, c, from) => `<div><dt>${k}</dt><dd class="${c}">${esc(v || '—')}</dd><small>${from}</small></div>`;
+    const s = f.summary, e = f.est, any = f.positions.some((p) => p.live), stock = f.positions.find((p) => p.live && !p.coin);
     const LIVE = 'estimate, live prices', READ = 'from last read';
-    const today = e ? `${signed(e.change)}${e.changePct != null ? ` (${pctOf(e.changePct)})` : ''}` : s.today;
+    const today = e ? moved(e.change, e.changePct) : s.today;
+    $('fin-checked').textContent = any ? `Prices updated: ${secs(f.checked)}${stock ? ` · ${MARKET[stock.live.market]}` : ''}` : `No live prices. Last tried ${secs(f.checked)}.`;
+    $('fin-checked').classList.toggle('bad', !any);
+    top.innerHTML = `<dl class="fin-sum">${tile('Portfolio value', e ? usd(e.portfolio) : s.value, '', e ? LIVE : READ)}${tile('Today', today, dir(today), e ? LIVE : READ)}${e ? tile('Holdings', usd(e.holdings), '', LIVE) : ''}${tile('Buying power', s.cash, '', READ)}</dl>`;
     const rows = f.positions.map((p) => {
       const pct = p.live ? (p.live.changePct != null ? pctOf(p.live.changePct) : '') : p.today;
-      return `<li><span><b>${esc(p.symbol)}</b><small>${esc(p.shares)} ${p.coin ? 'coins' : 'shares'}</small></span>
-        <span><b>${esc(p.live ? usd(p.live.price) : p.price)}</b><small>${p.live ? `last trade ${esc(clock(p.live.time))}` : 'no live price, last read'}</small></span>
-        <span><b>${p.value != null ? esc(usd(p.value)) : '\u2014'}</b><small class="${dir(pct)}">${esc(pct)}${p.change != null ? ` \u00b7 ${esc(signed(p.change))}` : ''}</small></span></li>`;
+      return `<li><button type="button" data-stock="${esc(p.symbol)}" aria-label="${esc(p.symbol)} details"><span><b>${esc(p.symbol)}</b><small>${esc(p.shares)} ${p.coin ? 'coin' : 'share'}${p.shares.trim() === '1' ? '' : 's'}</small></span>
+        <span><b>${esc(p.live ? usd(p.live.price) : p.price)}</b><small>${p.live ? esc(sessionLabel(p.live)) : 'no live price, last read'}</small></span>
+        <span><b>${p.value != null ? esc(usd(p.value)) : '—'}</b><small class="${dir(pct)}">${esc(pct)}${p.change != null ? ` · ${esc(signed(p.change))}` : ''}</small></span></button></li>`;
     }).join('');
-    const checked = new Date(f.checked).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
-    const feed = any ? `${newest ? `${MARKET[newest.market]} \u00b7 ` : ''}Prices: ${esc(f.source)}, may be delayed \u00b7 Checked ${checked} CT` : 'Live price unavailable. Showing the last read.';
-    const how = e ? `<p class="fin-note">Estimates: shares from the last read \u00d7 live prices${e.cashIncluded ? ', plus cash from that read' : ', cash not included'}. Change is from the previous close.${f.missing ? ` ${f.missing} without a live price ${f.missing === 1 ? 'uses its' : 'use their'} last-read value.` : ''}</p>` : '';
-    $('finance').innerHTML = `<dl class="fin-sum">${tile('Portfolio value', e ? usd(e.portfolio) : s.value, '', e ? LIVE : READ)}${tile('Today', today, dir(today), e ? LIVE : READ)}${e ? tile('Holdings', usd(e.holdings), '', LIVE) : ''}${tile('Buying power', s.cash, '', READ)}</dl>
-      ${how}<ul class="fin-list">${rows}</ul><p class="fin-note">${feed}</p>${note}`;
+    const quiet = stock && stock.live.market === 'overnight' ? f.positions.filter((p) => p.live && !p.coin && p.live.session !== 'overnight').map((p) => p.symbol) : [];
+    const how = e ? `<p class="fin-note">Estimates: shares from the last read × live prices${e.cashIncluded ? ', plus cash from that read' : ', cash not included'}. Change is from the previous close.${f.missing ? ` ${f.missing} without a live price ${f.missing === 1 ? 'uses its' : 'use their'} last-read value.` : ''}</p>` : '';
+    $('finance').innerHTML = `<ul class="fin-list">${rows}</ul>${quiet.length ? `<p class="fin-note">No overnight price in the feed for ${esc(quiet.join(', '))}. Showing the last price it has.</p>` : ''}${how}<p class="fin-note">${any ? `Prices: ${FEED_NOTE}.` : 'Live price unavailable. Showing the last read.'} Tap a position for details.</p>${note}`;
   }
+  let finRange = '1d', stockOpen = null, stockRange = '1d', histSeq = 0, stockSeq = 0;
+  async function loadFinChart(range = finRange) {
+    finRange = range; const my = ++histSeq, el = $('fin-chart');
+    try {
+      const { status, body: d } = await api('/api/finance/history?range=' + range);
+      if (my !== histSeq || status !== 200 || el.dataset.reading) return;
+      d.label = 'Estimated portfolio value';
+      const gaps = [d.flat && d.flat.length ? `${d.flat.join(', ')} had no price at the start, so it is held at its first price.` : '', d.none && d.none.length ? `No history for ${d.none.join(', ')}; held at its latest value.` : ''].filter(Boolean).join(' ');
+      drawChart(el, d, loadFinChart, `Estimate: today's share counts × past prices. Past trades and deposits aren't reflected.${range === '1d' ? ' The feed has no overnight chart, only the current overnight price.' : ''} ${esc(gaps)}`);
+    } catch {}
+  }
+  const big = (n) => (n == null ? null : n >= 1e12 ? `${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.round(n).toLocaleString('en-US'));
+  async function loadStock(range = stockRange) {
+    if (!stockOpen) return; stockRange = range; const my = ++stockSeq, sym = stockOpen, el = $('stock-chart');
+    try {
+      const { status, body: d } = await api(`/api/finance/stock?symbol=${encodeURIComponent(sym)}&range=${range}`);
+      if (my !== stockSeq || stockOpen !== sym) return; if (status !== 200) throw 0;
+      const p = d.position, q = p.live, st = d.stats, price = (n) => (Number.isFinite(n) ? usd(n) : null);
+      $('stock-title').textContent = `${d.symbol}${d.exchange ? ` · ${d.exchange}` : ''}`;
+      const ch = q && q.prev ? q.price - q.prev : null;
+      $('stock-top').innerHTML = `<h2>${esc(d.name || d.symbol)}</h2><p class="stock-price">${esc(q ? usd(q.price) : p.price)}</p>${ch != null ? `<p class="${ch < 0 ? 'down' : 'up'}">${esc(moved(ch, q.changePct))} today</p>` : ''}
+        <p class="fin-note">${q ? `Price: ${esc(sessionLabel(q))}` : 'No live price. Showing the last read.'} · ${q ? 'Prices updated' : 'Last tried'}: ${secs(d.checked)}</p>`;
+      const C = d.chart; C.label = `${d.symbol} price`;
+      if (!el.dataset.reading) drawChart(el, C, loadStock, !d.coin && range === '1d' ? 'Includes pre-market and after-hours. The feed has no overnight chart.' : '');
+      const grid = (rows) => `<dl class="fin-sum">${rows.filter(([, v]) => v != null && v !== '').map(([k, v, c, n]) => `<div><dt>${k}</dt><dd class="${c || ''}">${esc(v)}</dd>${n ? `<small>${esc(n)}</small>` : ''}</div>`).join('')}</dl>`;
+      $('stock-info').innerHTML = `<h3>Your position</h3>${grid([[d.coin ? 'Coins' : 'Shares', p.shares, '', 'from last read'], ['Value', price(p.value), '', 'estimate'], ["Today's change", p.change != null ? signed(p.change) : null, dir(p.change != null ? signed(p.change) : ''), 'estimate'], ['Share of portfolio', d.weight != null ? `${d.weight.toFixed(1)}%` : null, '', 'estimate']])}
+        ${st ? `<h3>Stats</h3>${grid([['Open', price(st.open)], ['High today', price(st.high)], ['Low today', price(st.low)], [d.coin ? 'Price a day ago' : 'Previous close', price(st.prev)], [d.coin || (q && q.market === 'open') ? null : 'Last regular price', d.coin || (q && q.market === 'open') ? null : price(st.close)], ['Volume', big(st.volume)], ['Average volume', big(st.avgVolume), '', '3 months'], ['52-week high', price(st.high52)], ['52-week low', price(st.low52)], ['Market cap', st.marketCap ? `$${big(st.marketCap)}` : null, '', st.sharesDate ? `estimate, shares as of ${st.sharesDate}` : '']])}` : ''}
+        <p class="fin-note">${d.coin ? '' : "The feed doesn't offer P/E or dividend yield. "}Your average cost isn't in the last read. Prices: ${FEED_NOTE}.</p>`;
+    } catch { if (my === stockSeq && !$('stock-top').children.length) $('stock-top').innerHTML = '<p class="empty">Details are unavailable right now.</p>'; }
+  }
+  function openStock(sym) { stockOpen = sym; stockRange = '1d'; $('stock-title').textContent = sym; ['stock-top', 'stock-chart', 'stock-info'].forEach((i) => ($(i).innerHTML = '')); $('stock').hidden = false; $('stock-close').focus(); loadStock(); }
+  function closeStock() { const s = stockOpen; stockOpen = null; stockSeq++; $('stock').hidden = true; delete $('stock-chart').dataset.reading; if (s) { const b = [...document.querySelectorAll('[data-stock]')].find((x) => x.dataset.stock === s); if (b) b.focus(); } }
+  $('finance').addEventListener('click', (e) => { const b = e.target.closest('[data-stock]'); if (b) openStock(b.dataset.stock); });
+  $('stock-close').addEventListener('click', closeStock); $('stock').addEventListener('click', (e) => { if (e.target === $('stock')) closeStock(); });
   let finSeq = 0; // only the newest request may draw, so a slow automatic refresh can't overwrite a manual one
   async function loadFinance(fresh = false) {
     const my = ++finSeq;
-    try { const { status, body } = await api('/api/finance' + (fresh ? '?fresh=1' : '')); if (status !== 200 || !body) throw 0; if (my === finSeq) renderFinance(body); return true; }
-    catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; return false; }
+    try {
+      const { status, body } = await api('/api/finance' + (fresh ? '?fresh=1' : '')); if (status !== 200 || !body) throw 0;
+      if (my === finSeq) { renderFinance(body); if (body.state === 'ok') await Promise.all([loadFinChart(), loadStock()]); }
+      return body.state !== 'ok' || body.positions.some((p) => p.live);
+    } catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; return false; }
   }
   $('fin-refresh').addEventListener('click', async () => {
     const b = $('fin-refresh'); if (b.disabled) return;
     b.disabled = true; b.textContent = 'Refreshing…';
     const ok = await loadFinance(true);
-    b.textContent = ok ? 'Refreshed' : "Couldn't refresh";
-    setTimeout(() => { b.textContent = 'Refresh prices'; b.disabled = false; }, ok ? 1500 : 3000);
+    b.textContent = ok ? 'Refreshed' : "Couldn't refresh"; $('fin-checked').classList.add('flash');
+    setTimeout(() => { b.textContent = 'Refresh prices'; b.disabled = false; $('fin-checked').classList.remove('flash'); }, ok ? 1500 : 3000);
   });
 
   // ---------- clock + waveform ----------
