@@ -377,6 +377,36 @@
     try { const { status, body } = await api('/api/weather'); if (status === 200 && body) { $('w-place').textContent = body.place; $('w-temp').textContent = body.temp == null ? body.label : `${body.temp}°F ${body.label}`; } } catch {}
   }
 
+  // ---------- finance ----------
+  const usd = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: Math.abs(n) < 1 ? 5 : 2 });
+  const dir = (s) => (/^\s*[-\u2212]/.test(s) ? 'down' : /[1-9]/.test(s) ? 'up' : '');
+  const clock = (t) => { const d = new Date(t), today = d.toDateString() === new Date().toDateString(); return d.toLocaleString('en-US', { timeZone: 'America/Chicago', ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }) + ' CT'; };
+  const MARKET = { open: 'Market open', pre: 'Pre-market', after: 'After hours', closed: 'Market closed' };
+  function renderFinance(f) {
+    $('fin-updated').textContent = f.updated ? `Updated: ${f.updated}` : '';
+    const note = '<p class="fin-note">Holdings update when Wes asks Claude in chat.</p>';
+    if (f.state === 'lapsed') { $('finance').innerHTML = `<p class="empty">${esc(f.status)}</p>${note}`; return; }
+    if (f.state !== 'ok') { $('finance').innerHTML = `<p class="empty">No read yet. Ask Claude for a Robinhood read.</p>${note}`; return; }
+    const tile = (k, v, c = '') => `<div><dt>${k}</dt><dd class="${c}">${esc(v || '\u2014')}</dd></div>`;
+    const s = f.summary, stocks = f.positions.filter((p) => p.live && p.live.market !== 'always');
+    const any = f.positions.filter((p) => p.live);
+    const newest = stocks.length ? stocks.reduce((a, b) => (b.live.time > a.live.time ? b : a)).live : null;
+    const rows = f.positions.map((p) => {
+      const pct = p.live && p.live.changePct != null ? `${p.live.changePct >= 0 ? '+' : ''}${p.live.changePct.toFixed(2)}%` : '';
+      return `<li><span><b>${esc(p.symbol)}</b><small>${esc(p.shares)} ${p.live && p.live.market === 'always' ? 'coins' : 'shares'}</small></span>
+        <span><b>${esc(p.live ? usd(p.live.price) : p.price)}</b><small>${p.live ? `last trade ${esc(clock(p.live.time))}` : 'live price unavailable'}</small></span>
+        <span class="${dir(p.live ? pct : p.today)}"><b>${esc((p.live ? pct : p.today) || '\u2014')}</b><small>${p.live ? 'today' : 'at last read'}</small></span></li>`;
+    }).join('');
+    const feed = any.length ? `${newest ? `${MARKET[newest.market]} \u00b7 ` : ''}Prices: ${esc(f.source)}, may be delayed` : 'Live price unavailable. Showing the last read.';
+    $('finance').innerHTML = `<dl class="fin-sum">${tile('Portfolio value', s.value)}${tile('Today', s.today, dir(s.today))}${tile('Buying power', s.cash)}${f.estimate != null ? tile('Live holdings, estimate', usd(f.estimate)) : ''}</dl>
+      <p class="fin-note">The first three are from the last read.${f.estimate != null ? ` The estimate is shares \u00d7 live price, without cash${f.missing ? `, using last-read prices for ${f.missing}` : ''}.` : ''}</p>
+      <ul class="fin-list">${rows}</ul><p class="fin-note">${feed}</p>${note}`;
+  }
+  async function loadFinance() {
+    try { const { status, body } = await api('/api/finance'); if (status === 200 && body) renderFinance(body); else throw 0; }
+    catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; }
+  }
+
   // ---------- clock + waveform ----------
   function tickClock() {
     const d = new Date();
@@ -702,7 +732,7 @@
   $('reader').addEventListener('click', (e) => { if (e.target === $('reader')) $('reader').hidden = true; });
   const doLock = async () => { try { await api('/api/lock', { method: 'POST', body: '{}' }); } catch {} localStorage.removeItem(TOKEN_KEY); showLock(); };
   $('lock-btn').addEventListener('click', doLock); $('lock-btn-sm').addEventListener('click', doLock);
-  $('refresh-btn').addEventListener('click', () => { loadDash().catch(() => {}); loadSystem(); });
+  $('refresh-btn').addEventListener('click', () => { loadDash().catch(() => {}); loadSystem(); loadFinance(); });
 
   // ---------- voice trainer ----------
   let tBusy = false;
@@ -740,14 +770,14 @@
     if (!mainCore && window.ReeveCore) mainCore = ReeveCore.mount($('core-canvas'), { points: 420 });
     setCore('idle');
     requestAnimationFrame(drawConstellation);
-    tickClock(); loadSystem(); loadWeather(); if (CHAT_ON) loadHistory();
+    tickClock(); loadSystem(); loadWeather(); loadFinance(); if (CHAT_ON) loadHistory();
     if (wake && (!CHAT_ON || !wakeOn)) stopWake(); // without chat, the microphone is only for voice unlock
     if (wake) { wake.resume(); setCore('idle', idleLabel()); }
     paintWake(); if (CHAT_ON && wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
-    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
+    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (!document.hidden) loadFinance(); }, 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) { loadDash(true).catch(() => {}); loadSystem(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) { loadDash(true).catch(() => {}); loadSystem(); loadFinance(); } });
   window.addEventListener('resize', () => { if (data) drawConstellation(); });
   tickClock();
   if (token()) enter().catch(() => showLock()); else showLock();
