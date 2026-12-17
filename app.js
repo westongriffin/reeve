@@ -383,29 +383,42 @@
   const clock = (t) => { const d = new Date(t), today = d.toDateString() === new Date().toDateString(); return d.toLocaleString('en-US', { timeZone: 'America/Chicago', ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' }) + ' CT'; };
   const MARKET = { open: 'Market open', pre: 'Pre-market', after: 'After hours', closed: 'Market closed' };
   function renderFinance(f) {
-    $('fin-updated').textContent = f.updated ? `Updated: ${f.updated}` : '';
-    const note = '<p class="fin-note">Holdings update when Wes asks Claude in chat.</p>';
+    $('fin-updated').textContent = f.updated ? `Last Robinhood read: ${f.updated}` : '';
+    const note = '<p class="fin-note">Share counts update when Wes asks Claude in chat.</p>';
     if (f.state === 'lapsed') { $('finance').innerHTML = `<p class="empty">${esc(f.status)}</p>${note}`; return; }
     if (f.state !== 'ok') { $('finance').innerHTML = `<p class="empty">No read yet. Ask Claude for a Robinhood read.</p>${note}`; return; }
-    const tile = (k, v, c = '') => `<div><dt>${k}</dt><dd class="${c}">${esc(v || '\u2014')}</dd></div>`;
-    const s = f.summary, stocks = f.positions.filter((p) => p.live && p.live.market !== 'always');
-    const any = f.positions.filter((p) => p.live);
+    const tile = (k, v, c, from) => `<div><dt>${k}</dt><dd class="${c}">${esc(v || '\u2014')}</dd><small>${from}</small></div>`;
+    const signed = (n) => (n < 0 ? '-' : '+') + usd(Math.abs(n)), pctOf = (n) => `${n < 0 ? '-' : '+'}${Math.abs(n).toFixed(2)}%`;
+    const s = f.summary, e = f.est, stocks = f.positions.filter((p) => p.live && p.live.market !== 'always');
+    const any = f.positions.some((p) => p.live);
     const newest = stocks.length ? stocks.reduce((a, b) => (b.live.time > a.live.time ? b : a)).live : null;
+    const LIVE = 'estimate, live prices', READ = 'from last read';
+    const today = e ? `${signed(e.change)}${e.changePct != null ? ` (${pctOf(e.changePct)})` : ''}` : s.today;
     const rows = f.positions.map((p) => {
-      const pct = p.live && p.live.changePct != null ? `${p.live.changePct >= 0 ? '+' : ''}${p.live.changePct.toFixed(2)}%` : '';
-      return `<li><span><b>${esc(p.symbol)}</b><small>${esc(p.shares)} ${p.live && p.live.market === 'always' ? 'coins' : 'shares'}</small></span>
-        <span><b>${esc(p.live ? usd(p.live.price) : p.price)}</b><small>${p.live ? `last trade ${esc(clock(p.live.time))}` : 'live price unavailable'}</small></span>
-        <span class="${dir(p.live ? pct : p.today)}"><b>${esc((p.live ? pct : p.today) || '\u2014')}</b><small>${p.live ? 'today' : 'at last read'}</small></span></li>`;
+      const pct = p.live ? (p.live.changePct != null ? pctOf(p.live.changePct) : '') : p.today;
+      return `<li><span><b>${esc(p.symbol)}</b><small>${esc(p.shares)} ${p.coin ? 'coins' : 'shares'}</small></span>
+        <span><b>${esc(p.live ? usd(p.live.price) : p.price)}</b><small>${p.live ? `last trade ${esc(clock(p.live.time))}` : 'no live price, last read'}</small></span>
+        <span><b>${p.value != null ? esc(usd(p.value)) : '\u2014'}</b><small class="${dir(pct)}">${esc(pct)}${p.change != null ? ` \u00b7 ${esc(signed(p.change))}` : ''}</small></span></li>`;
     }).join('');
-    const feed = any.length ? `${newest ? `${MARKET[newest.market]} \u00b7 ` : ''}Prices: ${esc(f.source)}, may be delayed` : 'Live price unavailable. Showing the last read.';
-    $('finance').innerHTML = `<dl class="fin-sum">${tile('Portfolio value', s.value)}${tile('Today', s.today, dir(s.today))}${tile('Buying power', s.cash)}${f.estimate != null ? tile('Live holdings, estimate', usd(f.estimate)) : ''}</dl>
-      <p class="fin-note">The first three are from the last read.${f.estimate != null ? ` The estimate is shares \u00d7 live price, without cash${f.missing ? `, using last-read prices for ${f.missing}` : ''}.` : ''}</p>
-      <ul class="fin-list">${rows}</ul><p class="fin-note">${feed}</p>${note}`;
+    const checked = new Date(f.checked).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    const feed = any ? `${newest ? `${MARKET[newest.market]} \u00b7 ` : ''}Prices: ${esc(f.source)}, may be delayed \u00b7 Checked ${checked} CT` : 'Live price unavailable. Showing the last read.';
+    const how = e ? `<p class="fin-note">Estimates: shares from the last read \u00d7 live prices${e.cashIncluded ? ', plus cash from that read' : ', cash not included'}. Change is from the previous close.${f.missing ? ` ${f.missing} without a live price ${f.missing === 1 ? 'uses its' : 'use their'} last-read value.` : ''}</p>` : '';
+    $('finance').innerHTML = `<dl class="fin-sum">${tile('Portfolio value', e ? usd(e.portfolio) : s.value, '', e ? LIVE : READ)}${tile('Today', today, dir(today), e ? LIVE : READ)}${e ? tile('Holdings', usd(e.holdings), '', LIVE) : ''}${tile('Buying power', s.cash, '', READ)}</dl>
+      ${how}<ul class="fin-list">${rows}</ul><p class="fin-note">${feed}</p>${note}`;
   }
-  async function loadFinance() {
-    try { const { status, body } = await api('/api/finance'); if (status === 200 && body) renderFinance(body); else throw 0; }
-    catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; }
+  let finSeq = 0; // only the newest request may draw, so a slow automatic refresh can't overwrite a manual one
+  async function loadFinance(fresh = false) {
+    const my = ++finSeq;
+    try { const { status, body } = await api('/api/finance' + (fresh ? '?fresh=1' : '')); if (status !== 200 || !body) throw 0; if (my === finSeq) renderFinance(body); return true; }
+    catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; return false; }
   }
+  $('fin-refresh').addEventListener('click', async () => {
+    const b = $('fin-refresh'); if (b.disabled) return;
+    b.disabled = true; b.textContent = 'Refreshing…';
+    const ok = await loadFinance(true);
+    b.textContent = ok ? 'Refreshed' : "Couldn't refresh";
+    setTimeout(() => { b.textContent = 'Refresh prices'; b.disabled = false; }, ok ? 1500 : 3000);
+  });
 
   // ---------- clock + waveform ----------
   function tickClock() {
