@@ -368,3 +368,8 @@ svg path[fill="currentColor"] { stroke: none; }
 .listen-btn.off { color: var(--amber); border-color: rgba(255,181,71,.55); background: rgba(255,181,71,.1); }
 /* email actions: the button says exactly what Reeve will do */
 .acts button.act-full { flex: 1 1 auto; text-align: left; font: 500 13.5px/1.4 var(--sans); letter-spacing: 0; text-transform: none; border-radius: 10px; padding: 10px 14px; }
+.chat-link { text-decoration: none; font-size: 13px; padding: 14px 22px; }
+.chat-link ~ .type-box { display: none; }
+.p-commands button:disabled, .acts button:disabled { opacity: .7; }
+.copy-buf { position: fixed; top: 0; left: -9999px; }
+#core-tap { cursor: default; }

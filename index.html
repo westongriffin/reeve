@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=72b9c19dc6">
+  <link rel="stylesheet" href="style.css?v=2758454387">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=c15c2283ba" defer></script>
   <script src="core.js?v=389e699b3f" defer></script>
-  <script src="app.js?v=1c74a8f650" defer></script>
+  <script src="app.js?v=e0dc17aba2" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -59,12 +59,12 @@
         <button data-nav="timeline-panel"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M9 3v6M15 3v6"/></svg>Timeline</button>
         <button data-nav="records-panel"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5"/></svg>Records<span class="badge" id="nav-records"></span></button>
         <button data-nav="decisions-panel"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg>Decisions</button>
-        <button data-nav="new-convo"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5"/></svg>New conversation</button>
-        <button data-nav="listen" id="nav-listen"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening<span class="switch" id="listen-switch">On</span></button>
-        <button data-nav="speak" id="nav-speak"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Voice replies<span class="switch" id="speak-switch">On</span></button>
+        <button data-nav="new-convo" hidden><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5"/></svg>New conversation</button>
+        <button data-nav="listen" id="nav-listen" hidden><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening<span class="switch" id="listen-switch">On</span></button>
+        <button data-nav="speak" id="nav-speak"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Spoken welcome<span class="switch" id="speak-switch">On</span></button>
         <button data-nav="voice"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Voice Training</button>
       </nav>
-      <div class="side-voice panel">
+      <div class="side-voice panel" hidden>
         <h3>Voice status</h3>
         <div class="wave" id="side-wave" aria-hidden="true"></div>
         <p class="side-state" id="side-state">Standing by</p>
@@ -95,15 +95,16 @@
         </section>
 
         <section class="core-stage" aria-label="Reeve core">
-          <div class="core-wrap" id="core-tap" role="button" tabindex="0" aria-label="Tap to type to Reeve">
+          <div class="core-wrap" id="core-tap">
             <canvas id="core-canvas" aria-hidden="true"></canvas>
             <div class="core-label">
               <span class="core-name">REEVE</span>
               <span class="core-state" id="core-state">Standing by</span>
             </div>
           </div>
-          <button type="button" class="listen-btn" id="core-listen">Stop listening</button>
-          <div class="convo" id="convo" aria-live="polite"></div>
+          <a class="listen-btn chat-link" id="open-chat" href="https://claude.ai/messages" target="_blank" rel="noopener noreferrer">Open Claude chat</a>
+          <button type="button" class="listen-btn" id="core-listen" hidden>Stop listening</button>
+          <div class="convo" id="convo" aria-live="polite" hidden></div>
           <form class="type-box" id="talk" autocomplete="off" hidden>
             <input id="talk-input" placeholder="Type to Reeve…" aria-label="Message Reeve" maxlength="4000" enterkeyhint="send">
             <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>

@@ -2,6 +2,8 @@
 (() => {
   const API = String(window.REEVE_API || '').replace(/\/$/, '');
   const TOKEN_KEY = 'reeve.token', SPEAK_KEY = 'reeve.speak';
+  // Dashboard chat is off (2026-12-16): the page links to Claude instead. Voice unlock still works. See REEVE_CHAT in server.mjs.
+  const CHAT_ON = false;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const plain = (s) => String(s ?? '').replace(/\*\*|`/g, '');
@@ -276,7 +278,7 @@
     const text = (li, main, sub) => { const d = document.createElement('div'); d.textContent = main; if (sub) { const s = document.createElement('small'); s.textContent = sub; d.appendChild(s); } li.appendChild(d); };
     fill('mail-actions', data.emailActions || [], 'Nothing waiting on you.', (li, a) => {
       const b = document.createElement('button'); b.textContent = a.label; b.className = 'act-full';
-      b.addEventListener('click', () => { if (chatLive) return; b.disabled = true; send(`${a.command} When that is done, remove the matching line from ops/email-actions.md.`); });
+      b.addEventListener('click', () => { if (!CHAT_ON) return handOff(b, a.command); if (chatLive) return; b.disabled = true; send(`${a.command} When that is done, remove the matching line from ops/email-actions.md.`); });
       li.appendChild(b);
     });
     fill('next-up', data.next || [], 'Nothing in the next two weeks.', (li, e) => {
@@ -504,7 +506,16 @@
   }
   function primeSpeech() { ensurePlayCtx(); }
 
+  // With chat off, buttons that used to talk to Reeve copy their request and open Claude, ready to paste.
+  function handOff(button, text) {
+    const t = document.createElement('textarea'); t.value = `From my Reeve dashboard: ${text}`; t.className = 'copy-buf';
+    document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove();
+    const was = button.textContent; button.disabled = true; button.textContent = ok ? 'Copied. Paste it in Claude.' : "Couldn't copy. Ask Claude directly.";
+    setTimeout(() => { button.textContent = was; button.disabled = false; }, 4000);
+    window.open($('open-chat').href, '_blank', 'noopener');
+  }
   async function send(message) {
+    if (!CHAT_ON) return;
     message = message.trim(); if (!message || chatLive) return;
     primeSpeech(); stopSpeaking(); barged = false;
     addMsg('user', markdown(message));
@@ -558,11 +569,11 @@
   const typeBox = $('talk'), typeInput = $('talk-input');
   function openType() { typeBox.hidden = false; typeInput.focus(); }
   function closeType() { if (!typeInput.value.trim()) typeBox.hidden = true; }
-  $('core-tap').addEventListener('click', () => { if (activationTap) { activationTap = false; return; } typeBox.hidden ? openType() : closeType(); });
-  $('core-tap').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openType(); } });
+  $('core-tap').addEventListener('click', () => { if (!CHAT_ON) return; if (activationTap) { activationTap = false; return; } typeBox.hidden ? openType() : closeType(); });
+  $('core-tap').addEventListener('keydown', (e) => { if (CHAT_ON) if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openType(); } });
   typeBox.addEventListener('submit', (e) => { e.preventDefault(); const v = typeInput.value; typeInput.value = ''; typeBox.hidden = true; typeInput.blur(); send(v); });
   typeInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { typeInput.value = ''; typeBox.hidden = true; } });
-  $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) send(b.dataset.cmd); });
+  $('commands').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) { if (CHAT_ON) send(b.dataset.cmd); else handOff(b, b.dataset.cmd); } });
   function paintSpeak() {
     $('speak-switch').textContent = speakOn ? 'On' : 'Off'; $('speak-switch').classList.toggle('off', !speakOn);
   }
@@ -729,10 +740,10 @@
     if (!mainCore && window.ReeveCore) mainCore = ReeveCore.mount($('core-canvas'), { points: 420 });
     setCore('idle');
     requestAnimationFrame(drawConstellation);
-    tickClock(); loadSystem(); loadWeather(); loadHistory();
-    if (wake && !wakeOn) stopWake();
+    tickClock(); loadSystem(); loadWeather(); if (CHAT_ON) loadHistory();
+    if (wake && (!CHAT_ON || !wakeOn)) stopWake(); // without chat, the microphone is only for voice unlock
     if (wake) { wake.resume(); setCore('idle', idleLabel()); }
-    paintWake(); if (wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
+    paintWake(); if (CHAT_ON && wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
     timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
