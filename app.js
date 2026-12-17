@@ -420,7 +420,7 @@
 
   const FEED_NOTE = 'Yahoo Finance (unofficial), may be delayed';
   function renderFinance(f) {
-    $('fin-updated').textContent = f.updated ? `Last Robinhood read: ${f.updated}` : '';
+    $('fin-updated').textContent = f.updated ? `Share counts from the Robinhood read of ${f.updated}` : '';
     const note = '<p class="fin-note">Share counts update when Wes asks Claude in chat.</p>', top = $('finance-top');
     if (f.state !== 'ok') {
       top.innerHTML = ''; $('fin-chart').hidden = true; $('fin-checked').textContent = '';
@@ -430,7 +430,7 @@
     const s = f.summary, e = f.est, any = f.positions.some((p) => p.live), stock = f.positions.find((p) => p.live && !p.coin);
     const LIVE = 'estimate, live prices', READ = 'from last read';
     const today = e ? moved(e.change, e.changePct) : s.today;
-    $('fin-checked').textContent = any ? `Prices updated: ${secs(f.checked)}${stock ? ` · ${MARKET[stock.live.market]}` : ''}` : `No live prices. Last tried ${secs(f.checked)}.`;
+    $('fin-checked').textContent = any ? `Updated ${secs(f.checked)} · live prices${stock ? ` · ${MARKET[stock.live.market]}` : ''}` : `No live prices. Last tried ${secs(f.checked)}.`;
     $('fin-checked').classList.toggle('bad', !any);
     top.innerHTML = `<dl class="fin-sum">${tile('Portfolio value', e ? usd(e.portfolio) : s.value, '', e ? LIVE : READ)}${tile('Today', today, dir(today), e ? LIVE : READ)}${e ? tile('Holdings', usd(e.holdings), '', LIVE) : ''}${tile('Buying power', s.cash, '', READ)}</dl>`;
     const rows = f.positions.map((p) => {
@@ -477,12 +477,14 @@
   function closeStock() { const s = stockOpen; stockOpen = null; stockSeq++; $('stock').hidden = true; delete $('stock-chart').dataset.reading; if (s) { const b = [...document.querySelectorAll('[data-stock]')].find((x) => x.dataset.stock === s); if (b) b.focus(); } }
   $('finance').addEventListener('click', (e) => { const b = e.target.closest('[data-stock]'); if (b) openStock(b.dataset.stock); });
   $('stock-close').addEventListener('click', closeStock); $('stock').addEventListener('click', (e) => { if (e.target === $('stock')) closeStock(); });
+  let finTick = 0;
   let finSeq = 0; // only the newest request may draw, so a slow automatic refresh can't overwrite a manual one
-  async function loadFinance(fresh = false) {
+  // Prices and totals refresh every 5 s. The graph is redrawn every 30 s (and on the button), an open stock every 5 s.
+  async function loadFinance(fresh = false, charts = true) {
     const my = ++finSeq;
     try {
       const { status, body } = await api('/api/finance' + (fresh ? '?fresh=1' : '')); if (status !== 200 || !body) throw 0;
-      if (my === finSeq) { renderFinance(body); if (body.state === 'ok') await Promise.all([loadFinChart(), loadStock()]); }
+      if (my === finSeq) { renderFinance(body); if (body.state === 'ok') await Promise.all([charts ? loadFinChart() : null, loadStock()]); }
       return body.state !== 'ok' || body.positions.some((p) => p.live);
     } catch { if (!$('finance').children.length) $('finance').innerHTML = '<p class="empty">Finance is unavailable right now.</p>'; return false; }
   }
@@ -862,7 +864,7 @@
     if (wake) { wake.resume(); setCore('idle', idleLabel()); }
     paintWake(); if (CHAT_ON && wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
-    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (!document.hidden) loadFinance(); }, 60000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
+    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (!document.hidden) loadFinance(false, ++finTick % 6 === 0); }, 5000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) { loadDash(true).catch(() => {}); loadSystem(); loadFinance(); } });
   window.addEventListener('resize', () => { if (data) drawConstellation(); });

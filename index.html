@@ -14,11 +14,11 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="style.css?v=4e31106e95">
+  <link rel="stylesheet" href="style.css?v=8a1d497d97">
   <script src="config.js?v=e65540fa08"></script>
   <script src="recorder.js?v=c15c2283ba" defer></script>
   <script src="core.js?v=389e699b3f" defer></script>
-  <script src="app.js?v=5d8e3e6bd2" defer></script>
+  <script src="app.js?v=e08585840c" defer></script>
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -122,8 +122,9 @@
         </section>
 
         <section class="panel p-finance" id="finance-panel">
-          <div class="panel-head"><h3>Finance</h3><span class="fin-head"><span class="muted sm" id="fin-updated"></span><button type="button" class="link" id="fin-refresh">Refresh prices</button></span></div>
-          <p class="fin-checked" id="fin-checked" role="status" aria-live="polite"></p>
+          <div class="panel-head"><h3>Finance</h3><span class="fin-head"><button type="button" class="link" id="fin-refresh">Refresh prices</button></span></div>
+          <p class="fin-checked" id="fin-checked"></p>
+          <p class="fin-note fin-from" id="fin-updated"></p>
           <div id="finance-top"></div>
           <div class="fin-chart" id="fin-chart" hidden></div>
           <div id="finance"></div>

@@ -385,7 +385,7 @@ svg path[fill="currentColor"] { stroke: none; }
 .fin-list li span:not(:first-child) { text-align: right; } .fin-list small { display: block; color: var(--muted); font-size: 11.5px; }
 .p-finance .up, .p-finance .up b { color: #4fe3a1; } .p-finance .down, .p-finance .down b { color: #ff7d89; }
 #finance-top .fin-sum { margin-top: 10px; }
-.fin-checked { margin: 0; font: 600 13px/1.4 var(--mono); color: var(--cyan-2); transition: color .3s; } .fin-checked.flash { color: #4fe3a1; } .fin-checked.bad { color: var(--amber); }
+.fin-checked { margin: 0; font: 600 15px/1.4 var(--mono); color: var(--cyan-2); transition: color .3s; } .fin-checked.flash { color: #4fe3a1; } .fin-checked.bad { color: var(--amber); }
 .fin-list li { display: block; padding: 0; }
 .fin-list button { display: grid; grid-template-columns: 1fr 1.1fr 1.1fr; gap: 10px; width: 100%; padding: 10px 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .fin-list button:hover { background: rgba(53,211,255,.06); } .fin-list button span:not(:first-child) { text-align: right; }
@@ -396,3 +396,4 @@ svg path[fill="currentColor"] { stroke: none; }
 .fin-ranges { display: flex; gap: 6px; margin-top: 8px; } .fin-ranges button { min-width: 44px; min-height: 36px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 600 12px var(--sans); cursor: pointer; } .fin-ranges [aria-pressed="true"] { background: rgba(53,211,255,.14); color: var(--cyan-2); }
 .stock-body { padding: 16px 18px; overflow-y: auto; } .stock-body h2 { margin: 0; font-size: 18px; } .stock-body h3 { margin: 18px 0 10px; } .stock-price { margin: 4px 0; font: 600 30px/1.2 var(--mono); } .stock-body p.up, .stock-body p.down { margin: 0; }
 .stock-body .up, .fin-chart .up { color: #4fe3a1; } .stock-body .down, .fin-chart .down { color: #ff7d89; }
+.fin-from { margin: 2px 0 0; }
