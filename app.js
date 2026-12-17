@@ -477,6 +477,48 @@
   function closeStock() { const s = stockOpen; stockOpen = null; stockSeq++; $('stock').hidden = true; delete $('stock-chart').dataset.reading; if (s) { const b = [...document.querySelectorAll('[data-stock]')].find((x) => x.dataset.stock === s); if (b) b.focus(); } }
   $('finance').addEventListener('click', (e) => { const b = e.target.closest('[data-stock]'); if (b) openStock(b.dataset.stock); });
   $('stock-close').addEventListener('click', closeStock); $('stock').addEventListener('click', (e) => { if (e.target === $('stock')) closeStock(); });
+  // ---------- second tab: value today vs value at the highest analyst target ----------
+  let finTab = 'main', tgtSeq = 0;
+  const day = (s) => new Date(s + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  function renderTargets(d) {
+    const el = $('fin-targets');
+    if (d.state !== 'ok') { el.innerHTML = `<p class="empty">${d.state === 'lapsed' ? 'The Robinhood sign-in lapsed.' : 'No read yet. Ask Claude for a Robinhood read.'}</p>`; return; }
+    const max = Math.max(...d.rows.map((r) => Math.max(r.value || 0, r.target || 0)), 1);
+    const bar = (v, cls, label) => `<span class="tgt-bar"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect class="${cls}" x="0" y="1" height="8" rx="1.5" width="${v == null ? 0 : Math.max(0.6, (100 * v) / max).toFixed(2)}"><title>${esc(label)}</title></rect></svg><b>${v == null ? '—' : esc(usd(v))}</b></span>`;
+    const rows = d.rows.map((r) => {
+      const src = [r.firm, r.date].filter(Boolean).join(', ');
+      const note = r.why === 'crypto' ? 'No analyst targets for crypto. Held at today’s value.' : r.why ? 'No analyst target on file. Held at today’s value.'
+        : `Top target ${usd(r.high)}${src ? ` (${src})` : ''} vs ${usd(r.price)} now, ${(r.high / r.price).toFixed(2)}×${r.note ? `. ${r.note}` : ''}`;
+      return `<li><span class="tgt-name"><b>${esc(r.symbol)}</b><small>${esc(note)}</small></span><span class="tgt-bars">${bar(r.value, 'now', `${r.symbol} today`)}${bar(r.target, 'top', `${r.symbol} at top target`)}</span></li>`;
+    }).join('');
+    const tile = (k, v, n) => `<div><dt>${k}</dt><dd>${esc(v)}</dd><small>${n}</small></div>`;
+    el.innerHTML = `<p class="fin-checked${d.live ? '' : ' bad'}">${d.live ? `Updated ${secs(d.checked)} · live prices` : `No live prices. Last tried ${secs(d.checked)}.`}</p>
+      <dl class="fin-sum">${tile('Value today', usd(d.today), 'estimate, live prices')}${tile('Value at top targets', usd(d.atTarget), 'if every stock hit its highest target')}${tile('Multiple', d.multiple ? `${d.multiple.toFixed(2)}×` : '—', 'top targets ÷ today')}</dl>
+      <p class="tgt-legend"><span><i class="now"></i>Value today</span><span><i class="top"></i>Value at top analyst target</span></p>
+      <ul class="tgt-list">${rows}</ul>
+      <p class="fin-note">The top target is the single most optimistic analyst on each stock. It is not a forecast, and most targets look about 12 months ahead.</p>
+      <p class="fin-note">Targets ${d.fetched ? `last gathered ${esc(d.fetched)}` : 'not gathered yet'}${d.source ? ` (${esc(d.source)})` : ''}. They change only when the targets file is updated: ask Claude for fresh ones. Share counts from the Robinhood read of ${esc(d.updated)}.</p>`;
+  }
+  async function loadTargets(fresh = false) {
+    const my = ++tgtSeq;
+    try { const { status, body } = await api('/api/finance/targets' + (fresh ? '?fresh=1' : '')); if (status !== 200 || !body) throw 0; if (my === tgtSeq) renderTargets(body); return true; }
+    catch { if (!$('fin-targets').children.length) $('fin-targets').innerHTML = '<p class="empty">Targets are unavailable right now.</p>'; return false; }
+  }
+  function showFinTab(t) {
+    finTab = t; const m = t === 'main';
+    $('fin-main').hidden = !m; $('fin-targets').hidden = m; $('fin-refresh').hidden = !m; $('tgt-refresh').hidden = m;
+    $('fin-tab-a').setAttribute('aria-selected', String(m)); $('fin-tab-b').setAttribute('aria-selected', String(!m));
+    if (m) loadFinance();
+    if (!m) { if (!$('fin-targets').children.length) $('fin-targets').innerHTML = '<p class="empty">Loading targets…</p>'; loadTargets(); }
+  }
+  document.querySelector('.fin-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-fintab]'); if (b) showFinTab(b.dataset.fintab); });
+  $('tgt-refresh').addEventListener('click', async () => {
+    const b = $('tgt-refresh'); if (b.disabled) return;
+    b.disabled = true; b.textContent = 'Refreshing…';
+    const ok = await loadTargets(true);
+    b.textContent = ok ? 'Refreshed' : "Couldn't refresh";
+    setTimeout(() => { b.textContent = 'Refresh prices and targets'; b.disabled = false; }, ok ? 1500 : 3000);
+  });
   let finTick = 0;
   let finSeq = 0; // only the newest request may draw, so a slow automatic refresh can't overwrite a manual one
   // Prices and totals refresh every 5 s. The graph is redrawn every 30 s (and on the button), an open stock every 5 s.
@@ -864,7 +906,7 @@
     if (wake) { wake.resume(); setCore('idle', idleLabel()); }
     paintWake(); if (CHAT_ON && wakeOn && !wake) { if (document.documentElement.classList.contains('ios')) armTapToWake(); else startWake(); }
     timers.forEach(clearInterval);
-    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (!document.hidden) loadFinance(false, ++finTick % 6 === 0); }, 5000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
+    timers = [setInterval(tickClock, 1000), setInterval(loadSystem, 15000), setInterval(loadWeather, 15 * 60000), setInterval(() => { if (document.hidden) return; if (finTab === 'targets') loadTargets(); else loadFinance(false, ++finTick % 6 === 0); }, 5000), setInterval(() => { if (convState === 'idle') loadDash(true).catch(() => {}); }, 60000)];
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('dash').hidden) { loadDash(true).catch(() => {}); loadSystem(); loadFinance(); } });
   window.addEventListener('resize', () => { if (data) drawConstellation(); });
