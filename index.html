@@ -10,13 +10,13 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="next.css?v=828a5d2f28">
+  <link rel="stylesheet" href="next.css?v=7b1cafea25">
   <script src="config.js?v=e65540fa08"></script>
-  <script src="next.js?v=e169dc1890" defer></script>
+  <script src="next.js?v=11694675b0" defer></script>
 </head>
 <body>
   <main id="lock" class="lock" hidden>
-    <div class="orb sm" aria-hidden="true"><span class="ring"></span><span class="core"><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i></span></div>
+    <div class="orb o3 sm idle" aria-hidden="true"></div>
     <h1>Reeve</h1>
     <p id="lock-sub">Enter your PIN</p>
     <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -45,7 +45,7 @@
       <span class="glow" aria-hidden="true"></span><span class="ring-a" aria-hidden="true"></span><span class="ring-b" aria-hidden="true"></span>
       <button type="button" class="tile t-brief" data-sel="brief"><span>Briefing</span><b id="tile-brief">&mdash;</b></button>
       <button type="button" class="tile t-money" data-sel="money"><span>Money</span><b id="tile-money">&mdash;</b></button>
-      <button type="button" class="orb" data-sel="home" aria-label="Reeve, back to the overview"><span class="halo" aria-hidden="true"></span><span class="ring"></span><span class="core"><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i></span></button>
+      <button type="button" class="orbbtn" data-sel="home" aria-label="Reeve, back to the overview"><span class="orb o3 idle" id="orb" role="img" aria-label="Reeve is ready"></span></button>
       <button type="button" class="tile t-loops" data-sel="loops"><span>Open loops</span><b id="tile-loops">&mdash;</b></button>
       <button type="button" class="tile t-house" data-sel="house"><span>Home</span><b id="tile-house">&mdash;</b></button>
       <p class="line" id="line" aria-live="polite"></p>
@@ -62,6 +62,7 @@
     <form class="ask" id="ask-form" autocomplete="off">
       <label for="ask" class="sr">Ask Reeve</label>
       <input id="ask" type="text" placeholder="Ask Reeve anything" maxlength="2000">
+      <button type="button" class="mic" id="mic-btn" aria-label="Show the orb listening" aria-pressed="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></button>
       <button type="submit">Open Claude chat</button>
     </form>
     <p class="mut foot" id="foot"></p>
