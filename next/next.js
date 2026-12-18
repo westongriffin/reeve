@@ -44,8 +44,9 @@
     const mode = saved ? saved.mode : natural;
     root.dataset.mode = mode;
     const at = new Date(next.t).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' });
-    const b = $('mode-btn'); b.textContent = mode === 'day' ? 'Day' : 'Night';
-    b.setAttribute('aria-label', `${mode === 'day' ? 'Day' : 'Night'} mode. Switch to ${mode === 'day' ? 'night' : 'day'} until ${next.day ? 'sunrise' : 'sunset'} in Frisco at ${at}`);
+    // The button names what pressing it does, not the mode you are in.
+    const b = $('mode-btn'); b.textContent = mode === 'day' ? 'Switch to night' : 'Switch to day';
+    b.setAttribute('aria-label', `Switch to ${mode === 'day' ? 'night' : 'day'} mode until ${next.day ? 'sunrise' : 'sunset'} in Frisco at ${at}`);
     b.title = `${next.day ? 'Sunrise' : 'Sunset'} in Frisco at ${at} CT. Tap to flip until then.`;
     return { mode, natural, next };
   }
