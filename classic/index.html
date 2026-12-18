@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.ts.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#040a12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Reeve">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Reeve</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../icon-180.png">
+  <link rel="manifest" href="../manifest.webmanifest?v=ab7a29aefe">
+  <link rel="stylesheet" href="style.css?v=466025b8e9">
+  <script src="../config.js?v=e65540fa08"></script>
+  <script src="recorder.js?v=c15c2283ba" defer></script>
+  <script src="core.js?v=389e699b3f" defer></script>
+  <script src="app.js?v=21f99e3b59" defer></script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <main id="lock" class="lock" hidden>
+    <div class="lock-card">
+      <div class="lock-core"><canvas id="lock-canvas" aria-hidden="true"></canvas>
+        <div class="core-label sm"><span class="core-name">REEVE</span></div></div>
+      <p class="lock-sub" id="lock-sub">Enter your PIN</p>
+      <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p class="lock-msg" id="lock-msg" role="status" aria-live="polite"></p>
+      <div class="keypad" id="keypad" role="group" aria-label="PIN keypad">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="voice" class="k-icon" id="voice-btn" aria-label="Speak your phrase" hidden>
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a1 1 0 1 1 2 0 7 7 0 0 1-6 6.92V21a1 1 0 1 1-2 0v-2.08A7 7 0 0 1 5 12a1 1 0 1 1 2 0 5 5 0 0 0 10 0Z"/></svg>
+        </button>
+        <span class="k-spacer" id="voice-spacer"></span>
+        <button data-k="0">0</button>
+        <button data-k="del" class="k-icon" aria-label="Delete">
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M21 5H9.4a2 2 0 0 0-1.5.7L2.6 11.3a1 1 0 0 0 0 1.4l5.3 5.6a2 2 0 0 0 1.5.7H21a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1Zm-4.3 9.3a1 1 0 0 1-1.4 1.4L13.6 14l-1.7 1.7a1 1 0 0 1-1.4-1.4l1.7-1.7-1.7-1.7a1 1 0 0 1 1.4-1.4l1.7 1.7 1.7-1.7a1 1 0 0 1 1.4 1.4L15 12.6l1.7 1.7Z"/></svg>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <div id="dash" class="shell" hidden>
+    <aside class="side">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i></span>
+        <span><b>REEVE</b><small>Command Center</small></span>
+      </div>
+      <nav class="nav" id="nav">
+        <button data-nav="top" class="on"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Command Center</button>
+        <button data-nav="briefing-panel"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Briefing</button>
+        <button data-nav="loops-panel"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Open Loops<span class="badge" id="nav-loops"></span></button>
+        <button data-nav="timeline-panel"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M9 3v6M15 3v6"/></svg>Timeline</button>
+        <button data-nav="records-panel"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5"/></svg>Records<span class="badge" id="nav-records"></span></button>
+        <button data-nav="decisions-panel"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 8l7-5 7 5"/></svg>Decisions</button>
+        <button data-nav="new-convo" hidden><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5"/></svg>New conversation</button>
+        <button data-nav="listen" id="nav-listen" hidden><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Listening<span class="switch" id="listen-switch">On</span></button>
+        <button data-nav="speak" id="nav-speak"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>Spoken welcome<span class="switch" id="speak-switch">On</span></button>
+        <button data-nav="voice"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3ZM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>Voice Training</button>
+      </nav>
+      <div class="side-voice panel" hidden>
+        <h3>Voice status</h3>
+        <div class="wave" id="side-wave" aria-hidden="true"></div>
+        <p class="side-state" id="side-state">Standing by</p>
+        <small class="muted">Just talk, or tap the core to type</small>
+      </div>
+      <button class="side-lock" id="lock-btn">Lock Reeve</button>
+    </aside>
+
+    <div class="scrim" id="scrim" hidden></div>
+    <div class="main" id="top">
+      <header class="topbar">
+        <button class="icon-btn show-sm" id="menu-btn" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+        <div class="status-pill" id="status-pill"><span class="dot"></span><span class="hide-sm">System status</span><b id="status-word">Online</b></div>
+        <div class="clock"><small id="clock-date"></small><b id="clock-time"></b></div>
+        <div class="top-right">
+          <label class="search hide-sm"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg><input id="search" type="search" placeholder="Search loops and records" autocomplete="off"></label>
+          <div class="chip-info hide-sm"><small id="w-place">Frisco, TX</small><b id="w-temp">—</b></div>
+          <button class="icon-btn" id="refresh-btn" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+          <button class="icon-btn show-sm" id="lock-btn-sm" aria-label="Lock"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
+          <div class="operator hide-sm"><span><b>Wes Griffin</b><small>Principal</small></span><i>W</i></div>
+        </div>
+      </header>
+
+      <div class="hud">
+        <section class="panel p-domains">
+          <h3>Domains</h3>
+          <ul class="domain-list" id="domains"></ul>
+        </section>
+
+        <section class="core-stage" aria-label="Reeve core">
+          <div class="core-wrap" id="core-tap">
+            <canvas id="core-canvas" aria-hidden="true"></canvas>
+            <div class="core-label">
+              <span class="core-name">REEVE</span>
+              <span class="core-state" id="core-state">Standing by</span>
+            </div>
+          </div>
+          <a class="listen-btn chat-link" id="open-chat" href="https://claude.ai/messages" target="_blank" rel="noopener noreferrer">Open Claude chat</a>
+          <button type="button" class="listen-btn" id="core-listen" hidden>Stop listening</button>
+          <div class="convo" id="convo" aria-live="polite" hidden></div>
+          <form class="type-box" id="talk" autocomplete="off" hidden>
+            <input id="talk-input" placeholder="Type to Reeve…" aria-label="Message Reeve" maxlength="4000" enterkeyhint="send">
+            <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M3 20l18-8L3 4v6l12 2-12 2z"/></svg></button>
+          </form>
+        </section>
+
+        <section class="panel p-feed">
+          <div class="panel-head"><h3>Live intelligence feed</h3><span class="live">Live</span></div>
+          <ul class="feed" id="feed"></ul>
+        </section>
+
+        <section class="panel p-briefing" id="briefing-panel">
+          <div class="panel-head"><h3>Executive briefing</h3><button class="link" id="briefing-open">Open</button></div>
+          <div class="md" id="briefing"></div>
+        </section>
+
+        <section class="panel p-finance" id="finance-panel">
+          <div class="panel-head"><h3>Finance</h3><span class="fin-head"><button type="button" class="link" id="fin-refresh">Refresh prices</button><button type="button" class="link" id="tgt-refresh" hidden>Refresh prices and targets</button></span></div>
+          <div class="fin-tabs" role="tablist" aria-label="Finance views">
+            <button type="button" role="tab" id="fin-tab-a" data-fintab="main" aria-selected="true">Portfolio</button>
+            <button type="button" role="tab" id="fin-tab-b" data-fintab="targets" aria-selected="false">Top targets</button>
+          </div>
+          <div id="fin-main" role="tabpanel" aria-labelledby="fin-tab-a">
+            <p class="fin-checked" id="fin-checked"></p>
+            <p class="fin-note fin-from" id="fin-updated"></p>
+            <div id="finance-top"></div>
+            <div class="fin-chart" id="fin-chart" hidden></div>
+            <div id="finance"></div>
+          </div>
+          <div id="fin-targets" role="tabpanel" aria-labelledby="fin-tab-b" hidden></div>
+        </section>
+
+        <section class="panel p-timeline" id="timeline-panel">
+          <div class="panel-head"><h3>Mission timeline</h3><span class="muted sm" id="timeline-note"></span></div>
+          <ul class="timeline" id="timeline"></ul>
+        </section>
+
+        <section class="panel p-mail">
+          <div class="panel-head"><h3>Email actions</h3></div>
+          <ul class="acts" id="mail-actions"></ul>
+        </section>
+
+        <section class="panel p-next">
+          <div class="panel-head"><h3>Next up</h3></div>
+          <ul class="acts" id="next-up"></ul>
+        </section>
+
+        <section class="panel p-commands">
+          <h3>Quick commands</h3>
+          <div class="commands" id="commands">
+            <button data-cmd="Give me my briefing for right now: what needs me, what's due, and what you're handling.">Executive briefing</button>
+            <button data-cmd="What is the single most important thing I should do next, and why?">What's next?</button>
+            <button data-cmd="Find two or three well-reviewed exhaust and catalytic converter shops near Frisco, TX that can do a back-pressure test. Include phone numbers.">Find exhaust shops</button>
+            <button data-cmd="I want to add an open loop. Ask me what it is.">Add an open loop</button>
+            <button data-cmd="Review my open loops and tell me which are stale or can be closed.">Clean up loops</button>
+          </div>
+        </section>
+
+        <section class="panel p-system">
+          <h3>System monitor</h3>
+          <div class="rings" id="rings"></div>
+          <ul class="services" id="services"></ul>
+        </section>
+
+        <section class="panel p-memory">
+          <h3>Memory insights</h3>
+          <canvas class="constellation" id="constellation" aria-hidden="true"></canvas>
+          <dl class="stats" id="mem-stats"></dl>
+        </section>
+      </div>
+
+      <section class="panel wide" id="loops-panel">
+        <div class="panel-head">
+          <h3>Open loops</h3>
+          <div class="chips" id="chips" role="tablist" aria-label="Filter by area"></div>
+        </div>
+        <div id="loops"></div>
+      </section>
+
+      <div class="duo">
+        <section class="panel" id="records-panel">
+          <h3>Records</h3>
+          <ul class="docs" id="docs"></ul>
+        </section>
+        <section class="panel" id="decisions-panel">
+          <h3>Decisions</h3>
+          <ul class="decisions" id="decisions"></ul>
+          <h3 class="mt">Recently closed</h3>
+          <ul class="closed" id="closed"></ul>
+        </section>
+      </div>
+      <footer class="foot" id="foot"></footer>
+    </div>
+
+  </div>
+
+  <div class="overlay" id="trainer" hidden role="dialog" aria-modal="true" aria-labelledby="trainer-title">
+    <div class="overlay-card trainer-card">
+      <div class="overlay-head"><span id="trainer-title">Voice training · this device</span><button class="ghost" id="trainer-close">Close</button></div>
+      <div class="trainer-body">
+        <p>Say your phrase a few times so Reeve learns how you sound through <strong id="t-device">this device's</strong> microphone. Three to five samples is plenty.</p>
+        <label class="t-label" for="t-mic">Microphone</label>
+        <select id="t-mic" class="t-sel"></select>
+        <p class="t-msg" id="t-msg" role="status" aria-live="polite"></p>
+        <div class="meter"><i id="t-level"></i></div>
+        <div class="t-btns">
+          <button class="primary" id="t-rec">Record a sample</button>
+          <button class="ghost" id="t-test">Test my voice</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="stock" hidden role="dialog" aria-modal="true" aria-labelledby="stock-title">
+    <div class="overlay-card">
+      <div class="overlay-head"><span id="stock-title"></span><button class="ghost" id="stock-close">Close</button></div>
+      <div class="stock-body">
+        <div id="stock-top"></div>
+        <div class="fin-chart" id="stock-chart"></div>
+        <div id="stock-info"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="reader" hidden role="dialog" aria-modal="true" aria-labelledby="reader-title">
+    <div class="overlay-card">
+      <div class="overlay-head"><span id="reader-title"></span><button class="ghost" id="reader-close">Close</button></div>
+      <article class="md reader-body" id="reader-body"></article>
+    </div>
+  </div>
+</body>
+</html>
