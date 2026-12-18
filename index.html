@@ -10,9 +10,10 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest?v=ab7a29aefe">
-  <link rel="stylesheet" href="next.css?v=a011dcd21f">
+  <link rel="stylesheet" href="next.css?v=bb95a3f97c">
   <script src="config.js?v=e65540fa08"></script>
-  <script src="next.js?v=11694675b0" defer></script>
+  <script src="classic/recorder.js" defer></script>
+  <script src="next.js?v=718e181390" defer></script>
 </head>
 <body>
   <main id="lock" class="lock" hidden>
@@ -25,9 +26,9 @@
       <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
       <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
       <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
-      <span></span><button data-k="0">0</button><button data-k="del" aria-label="Delete">&#9003;</button>
+      <span id="voice-spacer"></span><button data-k="voice" id="voice-btn" aria-label="Unlock with your voice" hidden><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></button><button data-k="0">0</button><button data-k="del" aria-label="Delete">&#9003;</button>
     </div>
-    <p class="lock-note">Voice unlock is on the <a href="classic/">classic page</a> for now.</p>
+    <p class="lock-note"><a href="classic/">Classic page</a></p>
   </main>
 
   <div id="page" hidden>
@@ -59,6 +60,8 @@
 
     <section class="band" id="band" hidden></section>
 
+    <nav class="more" id="more" aria-label="More from Reeve"></nav>
+
     <form class="ask" id="ask-form" autocomplete="off">
       <label for="ask" class="sr">Ask Reeve</label>
       <input id="ask" type="text" placeholder="Ask Reeve anything" maxlength="2000">
@@ -66,6 +69,12 @@
       <button type="submit">Open Claude chat</button>
     </form>
     <p class="mut foot" id="foot"></p>
+  </div>
+  <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-card">
+      <div class="sheet-head"><button type="button" class="chip" id="sheet-back" hidden>Back</button><b id="sheet-title"></b><button type="button" class="chip" id="sheet-close">Close</button></div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
   </div>
 </body>
 </html>
