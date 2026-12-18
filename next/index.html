@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-mode="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.ts.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Reeve</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="next.css?v=828a5d2f28">
+  <script src="../config.js?v=e65540fa08"></script>
+  <script src="next.js?v=da7200a277" defer></script>
+</head>
+<body>
+  <main id="lock" class="lock" hidden>
+    <div class="orb sm" aria-hidden="true"><span class="ring"></span><span class="core"><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i></span></div>
+    <h1>Reeve</h1>
+    <p id="lock-sub">Enter your PIN</p>
+    <div class="dots" id="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <p class="lock-msg" id="lock-msg" role="status" aria-live="polite"></p>
+    <div class="keypad" id="keypad" role="group" aria-label="PIN keypad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <span></span><button data-k="0">0</button><button data-k="del" aria-label="Delete">&#9003;</button>
+    </div>
+    <p class="lock-note">Voice unlock is on the <a href="../">classic page</a> for now.</p>
+  </main>
+
+  <div id="page" hidden>
+    <header class="top">
+      <div><h1>Reeve</h1><p class="mut" id="stamp"></p></div>
+      <div class="top-r">
+        <span class="chip" id="weather"></span>
+        <button type="button" class="chip" id="mode-btn"></button>
+        <a class="chip" href="../">Classic view</a>
+        <button type="button" class="chip" id="lock-btn">Lock</button>
+      </div>
+    </header>
+
+    <section class="stage" aria-label="Reeve">
+      <span class="glow" aria-hidden="true"></span><span class="ring-a" aria-hidden="true"></span><span class="ring-b" aria-hidden="true"></span>
+      <button type="button" class="tile t-brief" data-sel="brief"><span>Briefing</span><b id="tile-brief">&mdash;</b></button>
+      <button type="button" class="tile t-money" data-sel="money"><span>Money</span><b id="tile-money">&mdash;</b></button>
+      <button type="button" class="orb" data-sel="home" aria-label="Reeve, back to the overview"><span class="halo" aria-hidden="true"></span><span class="ring"></span><span class="core"><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i><i class="bar"></i></span></button>
+      <button type="button" class="tile t-loops" data-sel="loops"><span>Open loops</span><b id="tile-loops">&mdash;</b></button>
+      <button type="button" class="tile t-house" data-sel="house"><span>Home</span><b id="tile-house">&mdash;</b></button>
+      <p class="line" id="line" aria-live="polite"></p>
+    </section>
+
+    <section class="cards" id="cards">
+      <div class="card c-today"><div class="card-h"><b>Today</b><span class="mut" id="today-now"></span></div><div class="tl" id="tl"></div></div>
+      <div class="card c-week"><div class="card-h"><b>This week</b><span class="mut" id="week-note"></span></div><div class="week" id="week"></div></div>
+      <div class="card c-port"><div class="card-h"><b>Portfolio</b><span class="mut">1 month, estimate</span></div><div class="big" id="port-pct">&mdash;</div><svg id="port-svg" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label="Estimated portfolio value over one month"></svg></div>
+    </section>
+
+    <section class="band" id="band" hidden></section>
+
+    <form class="ask" id="ask-form" autocomplete="off">
+      <label for="ask" class="sr">Ask Reeve</label>
+      <input id="ask" type="text" placeholder="Ask Reeve anything" maxlength="2000">
+      <button type="submit">Open Claude chat</button>
+    </form>
+    <p class="mut foot" id="foot"></p>
+  </div>
+</body>
+</html>
